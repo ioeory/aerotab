@@ -725,12 +725,20 @@ fn close_current_window(window: tauri::WebviewWindow) -> Result<(), String> {
     window.close().map_err(|e| e.to_string())
 }
 
+fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != MAIN_WINDOW_LABEL {
+        return Err("command requires main window".to_string());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn rpc(
-    _window: tauri::WebviewWindow,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppRpc>,
     frame: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    require_main_window(&window)?;
     #[cfg(all(debug_assertions, feature = "native-view", target_os = "linux"))]
     if std::env::var("AEROTAB_NATIVE_UI_E2E").as_deref() == Ok("1")
         && frame["method"] == "session.write"
@@ -757,7 +765,7 @@ async fn rpc(
         windows_ui_e2e::observe_rpc(&frame);
     }
     #[cfg(all(debug_assertions, feature = "native-view", target_os = "windows"))]
-    if windows_ui_e2e::snapshot_fault(&_window, &frame).await {
+    if windows_ui_e2e::snapshot_fault(&window, &frame).await {
         return Ok(
             serde_json::json!({"jsonrpc":"2.0","id":frame["id"],"error":{"code":-32603,"message":"debug Windows reverse target snapshot failure"}}),
         );
@@ -1187,7 +1195,7 @@ fn start_windows_native_host_smoke(app: &tauri::AppHandle) {
     });
 }
 
-#[cfg(all(feature = "native-view", target_os = "linux"))]
+#[cfg(all(debug_assertions, feature = "native-view", target_os = "linux"))]
 fn start_native_host_smoke(app: &tauri::AppHandle) {
     if std::env::var_os("AEROTAB_NATIVE_HOST_SMOKE").is_none() {
         return;
@@ -2514,10 +2522,12 @@ fn safe_drop_filename(name: &str) -> String {
 /// Stage a drag-dropped file (macOS WKWebView has no `File.path`) for trzsz upload.
 #[tauri::command]
 async fn local_stage_drop_file(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     name: String,
     data: String,
 ) -> Result<String, String> {
+    require_main_window(&window)?;
     let safe_name = safe_drop_filename(&name);
     let temp_root = app
         .path()
@@ -2606,7 +2616,8 @@ struct LocalReadChunk {
 }
 
 #[tauri::command]
-async fn local_stat(path: String) -> Result<LocalPathInfo, String> {
+async fn local_stat(window: tauri::WebviewWindow, path: String) -> Result<LocalPathInfo, String> {
+    require_main_window(&window)?;
     let meta = tokio::fs::metadata(path).await.map_err(|e| e.to_string())?;
     let kind = if meta.is_file() {
         "file"
@@ -2622,7 +2633,8 @@ async fn local_stat(path: String) -> Result<LocalPathInfo, String> {
 }
 
 #[tauri::command]
-async fn local_realpath(path: String) -> Result<String, String> {
+async fn local_realpath(window: tauri::WebviewWindow, path: String) -> Result<String, String> {
+    require_main_window(&window)?;
     let path = tokio::fs::canonicalize(path)
         .await
         .map_err(|e| e.to_string())?;
@@ -2630,7 +2642,8 @@ async fn local_realpath(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn local_read_dir(path: String) -> Result<Vec<String>, String> {
+async fn local_read_dir(window: tauri::WebviewWindow, path: String) -> Result<Vec<String>, String> {
+    require_main_window(&window)?;
     let mut entries = tokio::fs::read_dir(path).await.map_err(|e| e.to_string())?;
     let mut names = Vec::new();
     while let Some(entry) = entries.next_entry().await.map_err(|e| e.to_string())? {
@@ -2640,7 +2653,8 @@ async fn local_read_dir(path: String) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-fn local_home_dir() -> Result<String, String> {
+fn local_home_dir(window: tauri::WebviewWindow) -> Result<String, String> {
+    require_main_window(&window)?;
     #[cfg(windows)]
     {
         if let Ok(profile) = std::env::var("USERPROFILE") {
@@ -2661,7 +2675,11 @@ fn local_home_dir() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn local_list_dir(path: String) -> Result<Vec<LocalDirEntry>, String> {
+async fn local_list_dir(
+    window: tauri::WebviewWindow,
+    path: String,
+) -> Result<Vec<LocalDirEntry>, String> {
+    require_main_window(&window)?;
     if path == "__drives__" {
         return list_windows_drives().await;
     }
@@ -2712,7 +2730,13 @@ async fn list_windows_drives() -> Result<Vec<LocalDirEntry>, String> {
 }
 
 #[tauri::command]
-async fn local_read_chunk(path: String, offset: u64, len: u64) -> Result<LocalReadChunk, String> {
+async fn local_read_chunk(
+    window: tauri::WebviewWindow,
+    path: String,
+    offset: u64,
+    len: u64,
+) -> Result<LocalReadChunk, String> {
+    require_main_window(&window)?;
     let len = usize::try_from(len.min(16 * 1024 * 1024)).map_err(|e| e.to_string())?;
     let mut file = tokio::fs::File::open(path)
         .await
@@ -2729,14 +2753,20 @@ async fn local_read_chunk(path: String, offset: u64, len: u64) -> Result<LocalRe
 }
 
 #[tauri::command]
-async fn local_mkdir(path: String) -> Result<(), String> {
+async fn local_mkdir(window: tauri::WebviewWindow, path: String) -> Result<(), String> {
+    require_main_window(&window)?;
     tokio::fs::create_dir_all(path)
         .await
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn local_remove(path: String, recursive: Option<bool>) -> Result<bool, String> {
+async fn local_remove(
+    window: tauri::WebviewWindow,
+    path: String,
+    recursive: Option<bool>,
+) -> Result<bool, String> {
+    require_main_window(&window)?;
     let Ok(meta) = tokio::fs::metadata(&path).await else {
         return Ok(false);
     };
@@ -2759,12 +2789,22 @@ async fn local_remove(path: String, recursive: Option<bool>) -> Result<bool, Str
 }
 
 #[tauri::command]
-async fn local_rename(from: String, to: String) -> Result<(), String> {
+async fn local_rename(
+    window: tauri::WebviewWindow,
+    from: String,
+    to: String,
+) -> Result<(), String> {
+    require_main_window(&window)?;
     tokio::fs::rename(from, to).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn local_copy_file(from: String, to: String) -> Result<(), String> {
+async fn local_copy_file(
+    window: tauri::WebviewWindow,
+    from: String,
+    to: String,
+) -> Result<(), String> {
+    require_main_window(&window)?;
     tokio::fs::copy(&from, &to)
         .await
         .map_err(|e| e.to_string())?;
@@ -2772,7 +2812,12 @@ async fn local_copy_file(from: String, to: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn local_mkdir_relative(base_dir: String, relative: Vec<String>) -> Result<String, String> {
+async fn local_mkdir_relative(
+    window: tauri::WebviewWindow,
+    base_dir: String,
+    relative: Vec<String>,
+) -> Result<String, String> {
+    require_main_window(&window)?;
     let path = safe_relative_path(&base_dir, &relative)?;
     tokio::fs::create_dir_all(&path)
         .await
@@ -2782,22 +2827,26 @@ async fn local_mkdir_relative(base_dir: String, relative: Vec<String>) -> Result
 
 #[tauri::command]
 async fn local_write_chunk(
+    window: tauri::WebviewWindow,
     path: String,
     offset: u64,
     data: String,
     create: bool,
 ) -> Result<(), String> {
+    require_main_window(&window)?;
     write_chunk_to_path(path, offset, &data, create).await
 }
 
 #[tauri::command]
 async fn local_write_relative_chunk(
+    window: tauri::WebviewWindow,
     base_dir: String,
     relative: Vec<String>,
     offset: u64,
     data: String,
     create: bool,
 ) -> Result<(), String> {
+    require_main_window(&window)?;
     let path = safe_relative_path(&base_dir, &relative)?;
     write_chunk_to_path(path, offset, &data, create).await
 }
@@ -3219,7 +3268,7 @@ fn main() {
             // stays on the tao frame" (see mod focus_guard docs).
             #[cfg(target_os = "windows")]
             focus_guard::install(app.handle());
-            #[cfg(all(feature="native-view",target_os="linux"))]
+            #[cfg(all(debug_assertions, feature="native-view", target_os="linux"))]
             start_native_host_smoke(app.handle());
             #[cfg(all(debug_assertions, feature="native-view", target_os="windows"))]
             start_windows_native_host_smoke(app.handle());

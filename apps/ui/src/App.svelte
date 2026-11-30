@@ -51,6 +51,7 @@
   import { isOverlayBlockingInput, shouldAutoFocusTerminal } from './lib/modalFocus';
   import { focusTrace, focusWebviewDesktop } from './lib/desktopFocus';
   import { listenNativeEvent } from './lib/nativePasteBridge';
+  import { invokeTauri, listenTauriEvent } from './lib/tauriBridge';
   import { syncAerotabOverlayMarker } from './lib/overlayMarker';
   import { completeNativeFocusHandoff, expectNativeFocusHandoff } from './lib/nativeFocusHandoff';
   import { installPaneDragGlobalHandlers, subscribePanePointerDrop } from './lib/paneDrag';
@@ -1826,21 +1827,22 @@
   }
 
   onMount(() => {
-    const internal = (window as unknown as { __TAURI_INTERNALS__?: { transformCallback(handler: () => void): number; unregisterCallback(id: number): void; invoke<T>(command: string, args: Record<string, unknown>): Promise<T> } }).__TAURI_INTERNALS__;
-    if (!internal) return;
     let disposed = false;
-    let eventId: number | undefined;
+    let unlisten: (() => void) | undefined;
     let closing = false;
-    const callback = internal.transformCallback(() => {
+    void listenTauriEvent<void>('aerotab:prepare-close', () => {
       if (closing || disposed) return;
       closing = true;
-      void getNotesStore(rpc).prepareClose().then(() => internal.invoke('authorize_main_window_close', {})).catch(error => onError(String(error))).finally(() => { closing = false; });
-    });
-    void internal.invoke<number>('plugin:event|listen', { event: 'aerotab:prepare-close', target: { kind: 'Any' }, handler: callback }).then(id => {
-      eventId = id;
-      if (disposed) void internal.invoke('plugin:event|unlisten', { event: 'aerotab:prepare-close', eventId: id });
+      void getNotesStore(rpc)
+        .prepareClose()
+        .then(() => invokeTauri<void>('authorize_main_window_close'))
+        .catch(error => onError(String(error)))
+        .finally(() => { closing = false; });
+    }, { kind: 'Any' }).then(stop => {
+      if (disposed) stop?.();
+      else if (stop) unlisten = stop;
     }).catch(error => onError(String(error)));
-    return () => { disposed = true; internal.unregisterCallback(callback); if (eventId !== undefined) void internal.invoke('plugin:event|unlisten', { event: 'aerotab:prepare-close', eventId }); };
+    return () => { disposed = true; unlisten?.(); };
   });
 
   onMount(() => {
@@ -1906,22 +1908,11 @@
   // MCP open_terminal only requests a visible connection. The backend must not
   // create a hidden session first: connectProfile owns session + tab creation.
   onMount(() => {
-    type McpOpenTerminal = { payload: { profileId: string } };
-    type EventApi = { listen: (name: string, handler: (event: McpOpenTerminal) => void) => Promise<() => void> };
-    type Internals = {
-      transformCallback: (handler: (event: McpOpenTerminal) => void) => number;
-      unregisterCallback: (id: number) => void;
-      invoke: <T>(command: string, args: Record<string, unknown>) => Promise<T>;
-    };
-    const host = window as unknown as {
-      __TAURI__?: { event?: EventApi };
-      __TAURI_INTERNALS__?: Internals;
-    };
     const eventName = 'aerotab:mcp-open-terminal';
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    const handler = (event: McpOpenTerminal) => {
-      const profileId = event.payload?.profileId;
+    const handler = (payload: { profileId?: unknown }) => {
+      const profileId = payload?.profileId;
       if (disposed || typeof profileId !== 'string' || !profileId) return;
       void (async () => {
         try {
@@ -1934,27 +1925,12 @@
         } catch (error) { onError(`MCP: ${(error as Error).message}`); }
       })();
     };
-    void (async () => {
-      try {
-        if (host.__TAURI__?.event?.listen) {
-          unlisten = await host.__TAURI__.event.listen(eventName, handler);
-        } else if (host.__TAURI_INTERNALS__?.transformCallback) {
-          // Tauri 2 without withGlobalTauri: match @tauri-apps/api/event wire format.
-          const internal = host.__TAURI_INTERNALS__;
-          const callback = internal.transformCallback(handler);
-          try {
-            const eventId = await internal.invoke<number>('plugin:event|listen', {
-              event: eventName, target: { kind: 'Any' }, handler: callback,
-            });
-            unlisten = () => {
-              internal.unregisterCallback(callback);
-              void internal.invoke('plugin:event|unlisten', { event: eventName, eventId }).catch(() => {});
-            };
-          } catch (error) { internal.unregisterCallback(callback); throw error; }
-        }
-        if (disposed) unlisten?.();
-      } catch (error) { if (!disposed) onError(`MCP: ${(error as Error).message}`); }
-    })();
+    void listenTauriEvent<{ profileId?: unknown }>(eventName, handler, { kind: 'Any' })
+      .then((stop) => {
+        if (disposed) stop?.();
+        else if (stop) unlisten = stop;
+      })
+      .catch((error) => { if (!disposed) onError(`MCP: ${(error as Error).message}`); });
     return () => { disposed = true; unlisten?.(); };
   });
 
@@ -2071,7 +2047,17 @@
         e.preventDefault();
         return;
       }
-      if (isAiCopyShortcut(e) || shouldDeferToTextInput(e)) return;
+      if (
+        isAiCopyShortcut(e)
+        || shouldDeferToTextInput(e, { allowTerminalHelper: sessionEndedGate.activeExited })
+      ) return;
+      // Let focused buttons inside the ended-session chip handle their own Enter activation.
+      if (
+        sessionEndedGate.activeExited
+        && e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey
+        && e.target instanceof HTMLButtonElement
+        && e.target.closest('.terminal-status-chip')
+      ) return;
       hotkeys.dispatch(e);
     };
     window.addEventListener('keydown', kbdHandler, true);

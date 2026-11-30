@@ -1202,19 +1202,20 @@ fn resolve_windows_openssh() -> Option<PathBuf> {
     None
 }
 
-fn quote_for_git_ssh_command(s: &str) -> String {
-    if s.contains(' ') || s.contains('"') {
-        format!("\"{}\"", s.replace('"', "\\\""))
-    } else {
-        s.to_string()
+fn quote_for_git_ssh_command(s: &str) -> Result<String, SyncError> {
+    if s.chars().any(|ch| ch == '\0' || ch == '\r' || ch == '\n') {
+        return Err(SyncError::Transport(
+            "invalid control character in ssh path".into(),
+        ));
     }
+    Ok(format!("'{}'", s.replace('\'', "'\\''")))
 }
 
-fn build_git_ssh_command(auth: &RemoteAuth, port: Option<u16>) -> String {
+fn build_git_ssh_command(auth: &RemoteAuth, port: Option<u16>) -> Result<String, SyncError> {
     let mut parts: Vec<String> = Vec::new();
     #[cfg(windows)]
     if let Some(ssh) = resolve_windows_openssh() {
-        parts.push(quote_for_git_ssh_command(&ssh.to_string_lossy()));
+        parts.push(quote_for_git_ssh_command(&ssh.to_string_lossy())?);
     }
     if parts.is_empty() {
         parts.push("ssh".into());
@@ -1225,11 +1226,11 @@ fn build_git_ssh_command(auth: &RemoteAuth, port: Option<u16>) -> String {
     }
     if let Some(key) = &auth.ssh_key_path {
         parts.push("-i".into());
-        parts.push(quote_for_git_ssh_command(&key.to_string_lossy()));
+        parts.push(quote_for_git_ssh_command(&key.to_string_lossy())?);
     }
     parts.push("-o".into());
     parts.push("StrictHostKeyChecking=accept-new".into());
-    parts.join(" ")
+    Ok(parts.join(" "))
 }
 
 fn run_git(
@@ -1239,7 +1240,7 @@ fn run_git(
     args: &[&str],
 ) -> Result<(), SyncError> {
     let git = resolve_git_executable()?;
-    let ssh_cmd = build_git_ssh_command(auth, ssh_port);
+    let ssh_cmd = build_git_ssh_command(auth, ssh_port)?;
     let output = Command::new(&git)
         .arg("-C")
         .arg(repo_path)
@@ -2022,5 +2023,20 @@ mod tests {
         assert_eq!(g.fetch_remote().await.unwrap(), 0);
         g.push_remote().await.unwrap(); // also a no-op
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn git_ssh_command_quotes_shell_metacharacters_safely() {
+        let auth = RemoteAuth {
+            ssh_key_path: Some(PathBuf::from("/tmp/my key/$(id)/`id`;touch /tmp/x/a'b")),
+            ..Default::default()
+        };
+        let cmd = build_git_ssh_command(&auth, Some(2222)).unwrap();
+        assert!(cmd.contains("'/tmp/my key/$(id)/`id`;touch /tmp/x/a'\\''b'"));
+        assert!(cmd.contains("-p 2222"));
+
+        for bad in ["/tmp/bad\nkey", "/tmp/bad\rkey", "/tmp/bad\0key"] {
+            assert!(quote_for_git_ssh_command(bad).is_err());
+        }
     }
 }

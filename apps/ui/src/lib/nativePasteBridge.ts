@@ -1,5 +1,7 @@
 // @ts-ignore -- explicit extension supports Node strip-types regression tests.
 import { tracePaste } from './nativePasteTrace.ts';
+// @ts-ignore -- explicit extension supports Node strip-types regression tests.
+import { listenTauriEvent } from './tauriBridge.ts';
 /** Targeted main-WebView event. Clipboard contents must never be logged. */
 export const NATIVE_PASTE_EVENT = 'aerotab:native-paste-request';
 /** HWND-owned Ctrl+=/- and Ctrl+wheel font zoom while native-surface is focused. */
@@ -69,25 +71,7 @@ export function listenNativePaste(handler: (request: PasteRequest) => void): Pro
   return listenNativeEvent(NATIVE_PASTE_EVENT, handler);
 }
 export async function listenNativeEvent<T>(eventName: string, handler: (request: T) => void): Promise<() => void> {
-  const host = window as unknown as {
-    __TAURI__?: { event?: { listen: (event: string, callback: (event: { payload: T }) => void, options: unknown) => Promise<() => void> } };
-    __TAURI_INTERNALS__?: {
-      transformCallback: (callback: (event: { payload: T }) => void) => number;
-      unregisterCallback: (id: number) => void;
-      invoke: (command: string, args: Record<string, unknown>) => Promise<unknown>;
-    };
-  };
-  const target = { kind: 'WebviewWindow', label: 'main' };
-  const callback = (event: { payload: T }) => handler(event.payload);
-  if (host.__TAURI__?.event?.listen) return host.__TAURI__.event.listen(eventName, callback, { target });
-  const internal = host.__TAURI_INTERNALS__;
-  if (!internal) throw new Error('Native clipboard event bridge unavailable');
-  const id = internal.transformCallback(callback);
-  try {
-    const eventId = await internal.invoke('plugin:event|listen', { event: eventName, target, handler: id });
-    return () => {
-      internal.unregisterCallback(id);
-      void internal.invoke('plugin:event|unlisten', { event: eventName, eventId }).catch(() => {});
-    };
-  } catch (error) { internal.unregisterCallback(id); throw error; }
+  const unlisten = await listenTauriEvent(eventName, handler, { kind: 'WebviewWindow', label: 'main' });
+  if (!unlisten) throw new Error('Native clipboard event bridge unavailable');
+  return unlisten;
 }

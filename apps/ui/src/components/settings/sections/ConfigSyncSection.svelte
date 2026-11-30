@@ -35,6 +35,16 @@
   let { rpc, onError, onSyncApplied }: Props = $props();
 
   type Backend = 'webdav' | 'git' | 's3' | 'drive';
+
+  function safeHttpsUrl(raw: string): string | null {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  }
   let s3Endpoint = $state('');
   let s3Region = $state('us-east-1');
   let s3Bucket = $state('');
@@ -1336,8 +1346,14 @@
           </button>
         </div>
         {#if oauthDevice}
+          {@const safeVerificationUri = safeHttpsUrl(oauthDevice.verificationUri)}
           <div class="oauth-hint">
-            Open <a href={oauthDevice.verificationUri} target="_blank" rel="noreferrer">{oauthDevice.verificationUri}</a>
+            Open
+            {#if safeVerificationUri}
+              <a href={safeVerificationUri} target="_blank" rel="noopener noreferrer">{safeVerificationUri}</a>
+            {:else}
+              <span>{oauthDevice.verificationUri}</span>
+            {/if}
             and enter code <strong>{oauthDevice.userCode}</strong>
           </div>
         {/if}

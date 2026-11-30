@@ -1,5 +1,7 @@
 // JSON-RPC client. Picks Tauri invoke when available, falls back to HTTP /rpc.
 
+import { getTauriInvoke, invokeTauri } from './tauriBridge';
+
 export interface RpcRequest {
   jsonrpc: '2.0';
   id: number;
@@ -65,14 +67,7 @@ class TauriRpcClient implements RpcClient {
 }
 
 export function selectClient(): RpcClient {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const w = window as any;
-  const candidates: Array<undefined | ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>)> = [
-    w.__TAURI__?.core?.invoke?.bind(w.__TAURI__.core),
-    w.__TAURI__?.invoke?.bind(w.__TAURI__),
-    w.__TAURI_INTERNALS__?.invoke?.bind(w.__TAURI_INTERNALS__),
-  ];
-  const invoke = candidates.find((fn) => typeof fn === 'function');
+  const invoke = getTauriInvoke();
   if (invoke) {
     return new TauriRpcClient({ invoke: invoke as TauriGlobal['invoke'] });
   }
@@ -107,12 +102,5 @@ export function tauriInvoke<T>(
   cmd: string,
   args?: Record<string, unknown>,
 ): Promise<T> | null {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const w = window as any;
-  const fn =
-    w.__TAURI__?.core?.invoke?.bind(w.__TAURI__.core) ??
-    w.__TAURI__?.invoke?.bind(w.__TAURI__) ??
-    w.__TAURI_INTERNALS__?.invoke?.bind(w.__TAURI_INTERNALS__);
-  if (typeof fn !== 'function') return null;
-  return fn(cmd, args ?? {}) as Promise<T>;
+  return invokeTauri<T>(cmd, args);
 }

@@ -3,14 +3,13 @@
  * child HWND. DOM element.focus() alone is not enough under native-gpu.
  */
 
+import { invokeTauri } from './tauriBridge';
+
 export async function focusWebviewDesktop(): Promise<void> {
-  if (typeof window === 'undefined') return;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const w = window as any;
-  const invoke = w.__TAURI__?.core?.invoke ?? w.__TAURI__?.invoke ?? w.__TAURI_INTERNALS__?.invoke;
-  if (typeof invoke !== 'function') return;
+  const pending = invokeTauri<void>('desktop_focus_webview');
+  if (!pending) return;
   try {
-    await invoke.call(w.__TAURI__?.core ?? w.__TAURI__ ?? w.__TAURI_INTERNALS__, 'desktop_focus_webview');
+    await pending;
   } catch {
     // Non-Windows / older shells: DOM focus still runs after this helper.
   }
@@ -23,15 +22,8 @@ export async function focusWebviewDesktop(): Promise<void> {
  * unless explicitly enabled for a live debug session).
  */
 export function focusTrace(line: string): void {
-  if (typeof window === 'undefined') return;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const w = window as any;
-  const invoke = w.__TAURI__?.core?.invoke ?? w.__TAURI__?.invoke ?? w.__TAURI_INTERNALS__?.invoke;
-  if (typeof invoke !== 'function') return;
   try {
-    void invoke
-      .call(w.__TAURI__?.core ?? w.__TAURI__ ?? w.__TAURI_INTERNALS__, 'desktop_focus_trace', { line })
-      .catch(() => {});
+    void invokeTauri<void>('desktop_focus_trace', { line })?.catch(() => {});
   } catch {
     /* ignore */
   }

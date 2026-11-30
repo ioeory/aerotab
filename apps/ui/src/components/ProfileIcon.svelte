@@ -18,13 +18,65 @@
   const initial = $derived((name.trim().charAt(0) || '?').toUpperCase());
   const toneStyle = $derived(profileIconStyle(icon, name, kind));
   let remoteIndex = $state(0);
+  const DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
+  function safeHttpsIconUrl(raw: string): string | null {
+    if (/[\u0000-\u0020\u007f]/.test(raw)) return null;
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  }
+
+  function safeFileIconSrc(raw: string): string | null {
+    if (!raw || /[\u0000-\u001f\u007f]/.test(raw)) return null;
+    const trimmed = raw.trim();
+    if (/^(?:javascript|vbscript|data|blob):/i.test(trimmed)) return null;
+    if (/^asset:/i.test(trimmed)) return trimmed;
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.hostname === 'asset.localhost' && !parsed.username && !parsed.password) {
+          return parsed.toString();
+        }
+      } catch {
+        return null;
+      }
+      return null;
+    }
+    // Allow local filesystem paths (POSIX `/...`, relative, or Windows `C:\...`) without active multi-char URI schemes.
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(trimmed)) return null;
+    return trimmed;
+  }
+
   const selfhstUrl = $derived(icon?.kind === 'selfhst' && value ? selfhstIconUrl(value) : '');
-  const remoteUrls = $derived(icon?.kind === 'remote' ? value.split(/[|,\n]/).map((part) => part.trim()).filter(Boolean) : []);
+  const remoteUrls = $derived(
+    icon?.kind === 'remote'
+      ? value
+          .split(/[|,\n]/)
+          .map((part) => safeHttpsIconUrl(part.trim()))
+          .filter((part): part is string => part !== null)
+      : [],
+  );
   const remoteUrl = $derived(remoteUrls[Math.min(remoteIndex, Math.max(0, remoteUrls.length - 1))] ?? '');
+  const safeDataOrFileUrl = $derived.by(() => {
+    if (!value) return '';
+    if (icon?.kind === 'data') {
+      const compact = value.replace(/\s+/g, '');
+      return DATA_IMAGE_RE.test(compact) ? compact : '';
+    }
+    if (icon?.kind === 'file') {
+      return safeFileIconSrc(value) ?? '';
+    }
+    return '';
+  });
   const isImageIcon = $derived(
     !!selfhstUrl
       || !!remoteUrl
-      || ((icon?.kind === 'file' || icon?.kind === 'data') && !!value),
+      || !!safeDataOrFileUrl,
   );
 </script>
 
@@ -67,8 +119,8 @@
       referrerpolicy="no-referrer"
       onerror={() => { if (remoteIndex < remoteUrls.length - 1) remoteIndex += 1; }}
     />
-  {:else if (icon?.kind === 'file' || icon?.kind === 'data') && value}
-    <img src={value} alt="" class="custom-icon" loading="lazy" referrerpolicy="no-referrer" />
+  {:else if safeDataOrFileUrl}
+    <img src={safeDataOrFileUrl} alt="" class="custom-icon" loading="lazy" referrerpolicy="no-referrer" />
   {:else if normalized === 'server' || icon?.kind === 'builtin'}
     <Server {size} />
   {:else}

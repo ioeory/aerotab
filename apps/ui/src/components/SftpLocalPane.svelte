@@ -14,6 +14,8 @@
   } from '@lucide/svelte';
   import type { LocalEntry } from '../lib/types';
   import { i18n } from '../lib/i18n.svelte';
+  import { clampMenuToViewport } from '../lib/contextMenuPosition';
+  import { formatBytes } from '../lib/formatBytes';
   import { tauriInvoke } from '../lib/rpc';
   import { appConfirm, appPrompt } from '../lib/confirm.svelte';
   import {
@@ -76,10 +78,7 @@
   });
 
   function formatSize(n: number): string {
-    if (n < 1024) return `${n} B`;
-    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-    if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
-    return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+    return formatBytes(n);
   }
 
   function fullPath(entry: LocalEntry): string {
@@ -167,17 +166,6 @@
     const rect = paneEl?.getBoundingClientRect();
     if (rect === undefined) return undefined;
     return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + Math.min(rect.height / 2, 280)) };
-  }
-
-  function clampMenuToViewport(x: number, y: number, el: HTMLDivElement | null): { x: number; y: number } {
-    if (!el) return { x, y };
-    const pad = 8;
-    const maxX = Math.max(pad, window.innerWidth - el.offsetWidth - pad);
-    const maxY = Math.max(pad, window.innerHeight - el.offsetHeight - pad);
-    return {
-      x: Math.min(Math.max(pad, x), maxX),
-      y: Math.min(Math.max(pad, y), maxY),
-    };
   }
 
   async function placeMenuAt(clientX: number, clientY: number) {

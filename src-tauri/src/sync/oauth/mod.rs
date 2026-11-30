@@ -136,8 +136,49 @@ struct GithubDevicePollResponse {
     access_token: Option<String>,
 }
 
+fn validate_https_url(
+    raw: &str,
+    allow_loopback_http: bool,
+    label: &str,
+) -> Result<reqwest::Url, OAuthError> {
+    if raw.chars().any(char::is_control) {
+        return Err(OAuthError::OAuth(format!(
+            "invalid {label}: contains control characters"
+        )));
+    }
+    let url = reqwest::Url::parse(raw)
+        .map_err(|_| OAuthError::OAuth(format!("invalid {label}: malformed URL")))?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(OAuthError::OAuth(format!(
+            "invalid {label}: embedded credentials are not allowed"
+        )));
+    }
+    let is_loopback = url.host_str().is_some_and(|host| {
+        host.eq_ignore_ascii_case("localhost")
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    });
+    let scheme_ok =
+        url.scheme() == "https" || (allow_loopback_http && url.scheme() == "http" && is_loopback);
+    if !scheme_ok || url.host_str().is_none() {
+        return Err(OAuthError::OAuth(format!(
+            "invalid {label}: HTTPS URL required"
+        )));
+    }
+    Ok(url)
+}
+
+fn no_redirect_client() -> Result<reqwest::Client, OAuthError> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(Into::into)
+}
+
 async fn github_device_start(client_id: &str) -> Result<DeviceFlowStart, OAuthError> {
-    let client = reqwest::Client::new();
+    let client = no_redirect_client()?;
     let resp: GithubDeviceStartResponse = client
         .post("https://github.com/login/device/code")
         .header("Accept", "application/json")
@@ -148,17 +189,19 @@ async fn github_device_start(client_id: &str) -> Result<DeviceFlowStart, OAuthEr
         .map_err(|e| OAuthError::Http(e.to_string()))?
         .json()
         .await?;
+    let verification_uri =
+        validate_https_url(&resp.verification_uri, false, "verification_uri")?.to_string();
     Ok(DeviceFlowStart {
         device_code: resp.device_code,
         user_code: resp.user_code,
-        verification_uri: resp.verification_uri,
+        verification_uri,
         interval: resp.interval.max(1),
         expires_in: resp.expires_in,
     })
 }
 
 async fn github_device_poll(client_id: &str, device_code: &str) -> Result<String, OAuthError> {
-    let client = reqwest::Client::new();
+    let client = no_redirect_client()?;
     let resp: GithubDevicePollResponse = client
         .post("https://github.com/login/oauth/access_token")
         .header("Accept", "application/json")
@@ -198,8 +241,9 @@ struct GitlabDevicePollResponse {
 }
 
 async fn gitlab_device_start(client_id: &str, base: &str) -> Result<DeviceFlowStart, OAuthError> {
-    let base = base.trim_end_matches('/');
-    let client = reqwest::Client::new();
+    let base_url = validate_https_url(base, true, "gitlab_base_url")?;
+    let base = base_url.as_str().trim_end_matches('/');
+    let client = no_redirect_client()?;
     let url = format!("{base}/oauth/authorize_device");
     let resp: GitlabDeviceStartResponse = client
         .post(url)
@@ -210,10 +254,12 @@ async fn gitlab_device_start(client_id: &str, base: &str) -> Result<DeviceFlowSt
         .map_err(|e| OAuthError::Http(e.to_string()))?
         .json()
         .await?;
+    let verification_uri =
+        validate_https_url(&resp.verification_uri, false, "verification_uri")?.to_string();
     Ok(DeviceFlowStart {
         device_code: resp.device_code,
         user_code: resp.user_code,
-        verification_uri: resp.verification_uri,
+        verification_uri,
         interval: resp.interval.max(1),
         expires_in: resp.expires_in,
     })
@@ -224,8 +270,9 @@ async fn gitlab_device_poll(
     device_code: &str,
     base: &str,
 ) -> Result<String, OAuthError> {
-    let base = base.trim_end_matches('/');
-    let client = reqwest::Client::new();
+    let base_url = validate_https_url(base, true, "gitlab_base_url")?;
+    let base = base_url.as_str().trim_end_matches('/');
+    let client = no_redirect_client()?;
     let url = format!("{base}/oauth/token");
     let resp: GitlabDevicePollResponse = client
         .post(url)
@@ -246,4 +293,33 @@ async fn gitlab_device_poll(
     }
     resp.access_token
         .ok_or_else(|| OAuthError::OAuth("missing access_token".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oauth_url_validation_rejects_active_schemes_and_remote_http() {
+        for bad in [
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "http://evil.example/oauth",
+            "https://user:pass@gitlab.example.com/oauth",
+            "https://gitlab.example.com/\noauth",
+        ] {
+            assert!(
+                validate_https_url(bad, false, "verification_uri").is_err(),
+                "expected rejection for {bad}"
+            );
+        }
+        assert!(validate_https_url(
+            "https://gitlab.example.com/oauth/device",
+            false,
+            "verification_uri"
+        )
+        .is_ok());
+        assert!(validate_https_url("http://localhost:8080", true, "gitlab_base_url").is_ok());
+        assert!(validate_https_url("http://evil.example:8080", true, "gitlab_base_url").is_err());
+    }
 }

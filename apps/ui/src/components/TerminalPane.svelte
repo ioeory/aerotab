@@ -317,9 +317,13 @@
     };
   });
 
+  function activeTerminalHost(): HTMLDivElement | null {
+    return useNative ? nativeHost : host;
+  }
+
   function focusExitedOverlay(auto = false) {
     requestAnimationFrame(() => {
-      if (auto && !shouldAutoFocusTerminal(host)) return;
+      if (auto && !shouldAutoFocusTerminal(activeTerminalHost())) return;
       exitedOverlayEl?.focus();
     });
   }
@@ -376,7 +380,12 @@
   }
 
   function onExitedKeydown(ev: KeyboardEvent) {
-    if (!exited || !active) return;
+    if (ev.defaultPrevented || !exited || !active) return;
+    if (
+      ev.key === 'Enter'
+      && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey
+      && ev.target instanceof HTMLButtonElement
+    ) return;
     if (hotkeys.matchesAction(ev, 'session-ended-close')) {
       ev.preventDefault();
       ev.stopPropagation();
@@ -928,6 +937,25 @@
     void configureTransferFilter(true);
   }
 
+  /** Engine-side ZMODEM magic (`**\\x18B0…`); native path has no xterm poll detector. */
+  function onNativeZmodemHint(): void {
+    if (!transferDetectionEnabled) return;
+    transferNotice = { protocol: 'zmodem', direction: 'download', marker: 'sz' };
+    if (transferNoticeHandle != null) window.clearTimeout(transferNoticeHandle);
+    transferNoticeHandle = window.setTimeout(() => {
+      transferNotice = null;
+      transferNoticeHandle = null;
+    }, 20000);
+  }
+
+  /** Abort a hung lrzsz/ZMODEM handshake (five CAN bytes). */
+  function cancelHungZmodem(): void {
+    const cancel = '\x18\x18\x18\x18\x18';
+    if (useNative) void nativeCtl?.paste(cancel);
+    else sendSessionInput(cancel);
+    clearTransferNotice();
+  }
+
   async function applyRenderer(renderer: 'native-surface' | 'native' | 'dom' | 'canvas' | 'webgl') {
     if (!term || renderer === 'native' || renderer === 'native-surface') return;
     const target = isTranslucent() ? 'dom' : renderer;
@@ -1340,13 +1368,19 @@
     if (!becameActive) return;
     untrack(() => tabs.clearActivity(session.id));
     // Immediate OS/DOM focus on activate — scheduleTerminalFit retries after layout.
-    if (!searchOpen) {
+    if (exited) {
+      focusExitedOverlay(true);
+    } else if (!searchOpen) {
       if (useNative) nativeView?.focus({ force: true });
       else focusTerminalAuto(term, host);
     }
     scheduleTerminalFit(() => {
       safeFit(true);
-      if (searchOpen || !shouldAutoFocusTerminal(host)) return;
+      if (exited) {
+        focusExitedOverlay(true);
+        return;
+      }
+      if (searchOpen || !shouldAutoFocusTerminal(activeTerminalHost())) return;
       if (useNative) nativeView?.focus({ force: true });
       else focusTerminalAuto(term, host);
     });
@@ -1998,7 +2032,7 @@
     resolveNativeReady = null;
     rejectNativeReady = null;
     // OS surface focuses after its latest geometry/show update; do not duplicate that IPC here.
-    if (nativeBackend === 'webview' && active && !nativeSurfaceOccluded && !searchOpen && !menuOpen) nativeView?.focus();
+    if (nativeBackend === 'webview' && active && !exited && !nativeSurfaceOccluded && !searchOpen && !menuOpen) nativeView?.focus();
   }
 
   function onNativeExit() {
@@ -2062,6 +2096,7 @@
       onActivity={() => { if (!active) tabs.markActivity(session.id, 'output'); }}
       onRaw={onNativeRaw}
       onTrzszDetected={onNativeTrzszDetected}
+      onZmodemHint={onNativeZmodemHint}
       onRecovered={(ctl, backend, request) => {
         if (destroyed || exited || ctl !== nativeCtl || !nativeView || nativeBackend !== backend) return;
         const ready = backend === 'native-surface' ? nativeView.isRetainedNativeReady(ctl) : nativeView.isRetainedWebviewReady(ctl);
@@ -2155,6 +2190,11 @@
       {#if canOpenSftp}
         <button type="button" class="btn-secondary shrink-0 text-[12px] px-2 py-1 inline-flex items-center gap-1.5" onclick={() => onOpenSftp?.()}>
           <FolderOpen size={12} /> {i18n.t('terminal.transferOpenSftp')}
+        </button>
+      {/if}
+      {#if transferNotice.protocol === 'zmodem'}
+        <button type="button" class="btn-secondary shrink-0 text-[12px] px-2 py-1" onclick={cancelHungZmodem}>
+          {i18n.t('terminal.transferCancelSz')}
         </button>
       {/if}
       <button

@@ -6,6 +6,7 @@
   import { getFileTransferService } from '../lib/fileTransferService';
   import type { TransferRequest, TransferTask } from '../lib/transferQueue';
   import { fileMessage } from '../lib/fileMessages';
+  import { formatByteProgress } from '../lib/formatBytes';
   import { transferTabBridge } from '../lib/transferTabBridge.svelte';
   import Splitter from './Splitter.svelte';
   let sideRatio = $state(50), queueHeight = $state(180), sidesWidth = $state(1000);
@@ -30,7 +31,7 @@
     const unsubscribe = service.queue.subscribe(() => { tasks = service.queue.tasks.map(t => ({ ...t })); }); return unsubscribe;
   });
   const visible = $derived(tasks.filter(t => history ? !['queued', 'running', 'canceling'].includes(t.status) : ['queued', 'running', 'canceling'].includes(t.status)));
-  const items = $derived(visible.map(t => ({ id: t.id, name: t.name, status: t.status === 'canceling' ? 'running' as const : t.status === 'interrupted' ? 'error' as const : t.status, percent: t.size ? Math.min(100, Math.round(t.transferred / t.size * 100)) : t.status === 'done' ? 100 : 0, summary: t.status === 'canceling' ? fileMessage('canceling') : t.status === 'interrupted' ? fileMessage('interrupted') : t.message ?? `${t.transferred} / ${t.size} B`, routeLabel: `${t.source.label ?? t.source.path} → ${t.destination.label ?? t.destination.path}` })));
+  const items = $derived(visible.map(t => ({ id: t.id, name: t.name, status: t.status === 'canceling' ? 'running' as const : t.status === 'interrupted' ? 'error' as const : t.status, percent: t.size ? Math.min(100, Math.round(t.transferred / t.size * 100)) : t.status === 'done' ? 100 : 0, summary: t.status === 'canceling' ? fileMessage('canceling') : t.status === 'interrupted' ? fileMessage('interrupted') : t.message ?? formatByteProgress(t.transferred, t.size), routeLabel: `${t.source.label ?? t.source.path} → ${t.destination.label ?? t.destination.path}` })));
 </script>
 <div class="files-workspace" data-aerotab-focus-zone="">
   <header><h1>{fileMessage('title')}</h1><p>{fileMessage('partial')}</p></header>

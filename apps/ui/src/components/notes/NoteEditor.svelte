@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
+  import DOMPurify from 'dompurify';
   import HostChoiceList, { profileChoices } from '../HostChoiceList.svelte';
   import type { Component } from 'svelte';
   import { Bold, ChevronLeft, Code, Ellipsis, Eye, FileDown, Heading, Image, Italic, Link, List, ListOrdered, ListTodo, Minus, Pencil, Quote, Redo2, RotateCw, Server, SquareCode, Strikethrough, Table, Tag, Undo2 } from '@lucide/svelte';
@@ -16,7 +17,24 @@
   $effect(() => { const current = note; untrack(() => { draft = store.draft(current); }); });
   let preview = $state(false);
   let previewEl = $state<HTMLElement>();
-  const previewHtml = $derived(preview ? renderMarkdown(draft.value.markdown) : '');
+  const NOTE_PURIFY_CONFIG = {
+    ALLOWED_TAGS: [
+      'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+      'p', 'br', 'hr', 'blockquote', 'pre', 'code',
+      'ul', 'ol', 'li',
+      'table', 'thead', 'tbody', 'tr', 'th', 'td',
+      'strong', 'em', 'del', 's', 'a', 'div', 'span', 'input',
+    ],
+    ALLOWED_ATTR: [
+      'href', 'target', 'rel', 'referrerpolicy', 'class', 'data-mermaid',
+      'type', 'checked', 'disabled',
+    ],
+    ALLOW_DATA_ATTR: false,
+    ALLOWED_URI_REGEXP: /^(?:https?:|mailto:)/i,
+  };
+  const previewHtml = $derived(
+    preview ? DOMPurify.sanitize(renderMarkdown(draft.value.markdown), NOTE_PURIFY_CONFIG) : '',
+  );
   const readThemeMode = () => document.documentElement.dataset.themeMode;
   let themeMode = $state(readThemeMode());
   $effect(() => {

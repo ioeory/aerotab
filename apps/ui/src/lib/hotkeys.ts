@@ -118,9 +118,19 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
+/** Hidden helper textarea used by native termgrid or xterm.js for IME/key capture. */
+export function isTerminalHelperTextarea(target: EventTarget | null): boolean {
+  const el = target instanceof Element ? target : null;
+  return !!el && el.matches('textarea.native-term-ime, textarea.xterm-helper-textarea');
+}
+
 /** Skip global hotkeys so plain keys reach inputs (e.g. `r` in vault labels). */
-export function shouldDeferToTextInput(ev: KeyboardEvent): boolean {
+export function shouldDeferToTextInput(
+  ev: KeyboardEvent,
+  opts?: { allowTerminalHelper?: boolean },
+): boolean {
   if (!isEditableTarget(ev.target)) return false;
+  if (opts?.allowTerminalHelper && isTerminalHelperTextarea(ev.target)) return false;
   return !ev.ctrlKey && !ev.altKey && !ev.metaKey;
 }
 

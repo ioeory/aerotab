@@ -4,11 +4,13 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-#[cfg(windows)]
+#[cfg(all(windows, feature = "desktop"))]
 use tauri::Manager;
 
+#[cfg(feature = "desktop")]
 static APP_HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
+#[cfg(feature = "desktop")]
 pub fn set_app_handle(handle: tauri::AppHandle) {
     let _ = APP_HANDLE.set(handle);
 }
@@ -16,12 +18,12 @@ pub fn set_app_handle(handle: tauri::AppHandle) {
 /// Kept for backward compat — no longer used internally.
 pub fn set_parent_hwnd(_hwnd: usize) {}
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "desktop"))]
 fn get_app_handle() -> Option<&'static tauri::AppHandle> {
     APP_HANDLE.get()
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "desktop"))]
 const MAIN_WINDOW_LABEL: &str = "main";
 
 // ---------------------------------------------------------------------------
@@ -235,10 +237,12 @@ fn default_shell_argv() -> Vec<String> {
 
 fn build_command(_prog_id: &str, path: &Path, title: &str, argv: &[String]) -> Command {
     let mut cmd = Command::new(path);
-    cmd.args(["-e"]);
-    cmd.arg(title);
-    cmd.args(["--"]);
-    cmd.args(argv);
+    if !title.is_empty() {
+        cmd.arg("--title").arg(title);
+    }
+    if !argv.is_empty() {
+        cmd.arg("-e").args(argv);
+    }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -370,7 +374,7 @@ pub fn embed_start(
         spawned_ms,
     });
 
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "desktop"))]
     let diag = {
         let app = get_app_handle();
         let inner_str = if let Some(app) = app {
@@ -394,7 +398,7 @@ pub fn embed_start(
             rect.x, rect.y, rect.width, rect.height, rect.device_pixel_ratio
         )
     };
-    #[cfg(not(windows))]
+    #[cfg(not(all(windows, feature = "desktop")))]
     let diag = format!("pid={pid} embed=true");
 
     Ok(EmbedResult {
@@ -476,7 +480,20 @@ pub fn embed_cleanup(registry: &EmbedRegistry) {
 // Win32 — CreateProcess with STARTUPINFO position
 // ---------------------------------------------------------------------------
 
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "desktop")))]
+fn spawn_and_position(
+    _prog_id: &str,
+    _path: &Path,
+    _title: &str,
+    _argv: &[String],
+    _rect: &EmbedRectDip,
+) -> Result<(isize, u32, Child), EmbedError> {
+    Err(EmbedError::Platform(
+        "native terminal embed requires desktop feature".into(),
+    ))
+}
+
+#[cfg(all(windows, feature = "desktop"))]
 fn spawn_and_position(
     prog_id: &str,
     path: &Path,

@@ -2,7 +2,7 @@ import type { RpcClient } from './rpc';
 import { b64decode, b64encode, tauriInvoke } from './rpc';
 import type { LocalEntry, SftpEntry, SshProfileSpec } from './types';
 import { SftpConnections } from './sftpConnections';
-import { TransferQueue, copyChunks, type FileEndpoint, type TransferTask, type TransferContext } from './transferQueue';
+  import { TransferQueue, copyChunks, resumeOffsetForDestination, type FileEndpoint, type TransferTask, type TransferContext } from './transferQueue';
 import { appConfirm } from './confirm.svelte';
 import { fileMessage } from './fileMessages';
 import { joinLocalPath, parentLocalPath } from './sftpLocal';
@@ -50,15 +50,39 @@ export function getFileTransferService(rpc: RpcClient): FileTransferService {
       context.progress(task.size); return;
     }
     async function copyFile(src: string, dst: string, size: number) {
-      context.checkCanceled(); if (!await conflict(task, dst)) return; context.checkCanceled();
+      context.checkCanceled();
+      const existing = await stat(dest, dst);
+      let startOffset = 0;
+      if (existing) {
+        const isFile = existing.kind === 'File' || existing.kind === 'file';
+        if (!isFile) throw new Error(fileMessage('unsupported'));
+        const mode = resumeOffsetForDestination(existing.size, size);
+        if (mode === 'resume' && task.conflict !== 'overwrite') {
+          startOffset = existing.size;
+          task.message = fileMessage('resuming', dst);
+        } else if (mode === 'skip-complete' && task.conflict !== 'overwrite') {
+          // Same-sized destination: treat as done unless the caller forced overwrite.
+          if (task.conflict === 'skip') return;
+          if (!(await appConfirm(fileMessage('conflict', dst), { danger: true }))) return;
+          startOffset = 0;
+        } else if (!(await conflict(task, dst))) {
+          return;
+        } else {
+          startOffset = 0;
+        }
+      }
+      context.checkCanceled();
       const base = transferred;
+      if (startOffset > 0) context.progress(base + startOffset, total);
       await copyChunks(size, async (offset, len) => {
         if (source.file) return new Uint8Array(await source.file.slice(offset, offset + len).arrayBuffer());
         const value = source.kind === 'local' ? await local<{ data: string }>('local_read_chunk', { path: src, offset, len }) : await rpc.call<{ data: string }>('sftp.readChunk', { id: source.sessionId, path: src, offset, len }); return b64decode(value.data);
       }, async (offset, bytes) => {
-        if (dest.kind === 'local') await local('local_write_chunk', { path: dst, offset, data: b64encode(bytes), create: offset === 0 });
-        else await rpc.call('sftp.writeChunk', { id: dest.sessionId, path: dst, offset, data: b64encode(bytes), create: offset === 0 });
-      }, bytes => context.progress(base + bytes, total), context.checkCanceled);
+        // create/truncate only when writing from the start; resume must open existing file.
+        const create = startOffset === 0 && offset === 0;
+        if (dest.kind === 'local') await local('local_write_chunk', { path: dst, offset, data: b64encode(bytes), create });
+        else await rpc.call('sftp.writeChunk', { id: dest.sessionId, path: dst, offset, data: b64encode(bytes), create });
+      }, bytes => context.progress(base + bytes, total), context.checkCanceled, 1024 * 1024, startOffset);
       transferred += size;
     }
     const files: { src: string; dst: string; size: number }[] = []; const dirs: string[] = [];

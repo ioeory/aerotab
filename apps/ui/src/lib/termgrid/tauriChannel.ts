@@ -3,6 +3,8 @@
  * Prefer `window.__TAURI__.core.Channel` when withGlobalTauri injects it.
  */
 
+import { getTauriInvoke } from '../tauriBridge';
+
 const SERIALIZE = '__TAURI_TO_IPC_KEY__';
 
 interface TauriInternals {
@@ -21,11 +23,9 @@ function internals(): TauriInternals | null {
   return null;
 }
 
+/** Backwards-compatible handle getter; prefer importing `getTauriInvoke` from `../tauriBridge`. */
 export function tauriInvoke(): ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const w = window as any;
-  const invoke = w.__TAURI__?.core?.invoke ?? w.__TAURI__?.invoke ?? w.__TAURI_INTERNALS__?.invoke;
-  return typeof invoke === 'function' ? invoke.bind(w.__TAURI__?.core ?? w.__TAURI__ ?? w.__TAURI_INTERNALS__) : null;
+  return getTauriInvoke();
 }
 
 export interface FrameChannel {

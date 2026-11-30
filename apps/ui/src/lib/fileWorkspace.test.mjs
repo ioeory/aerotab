@@ -66,3 +66,21 @@ test('chunk copier preserves offsets beyond four GiB without bitwise coercion', 
   await queue.copyChunks(total, async (offset, len) => { offsets.push(offset); return { byteLength: len }; }, async () => {}, () => {}, () => {}, 2 ** 31);
   assert.deepEqual(offsets, [0, 2 ** 31, 2 ** 32]);
 });
+test('chunk copier resumes from a breakpoint offset', async () => {
+  const writes = []; const progress = [];
+  const result = await queue.copyChunks(
+    10,
+    async (offset, len) => new Uint8Array(len),
+    async (offset, bytes) => writes.push([offset, bytes.length]),
+    value => progress.push(value),
+    () => {},
+    4,
+    6,
+  );
+  assert.equal(result, 10);
+  assert.deepEqual(writes, [[6, 4]]);
+  assert.deepEqual(progress, [6, 10]);
+  assert.equal(queue.resumeOffsetForDestination(6, 10), 'resume');
+  assert.equal(queue.resumeOffsetForDestination(10, 10), 'skip-complete');
+  assert.equal(queue.resumeOffsetForDestination(12, 10), 'conflict');
+});

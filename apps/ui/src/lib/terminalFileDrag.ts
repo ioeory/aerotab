@@ -62,14 +62,14 @@ export async function resolveDropFilePaths(dt: DataTransfer): Promise<string[]> 
     const file = dt.files.item(i);
     if (!file) continue;
     const buf = await file.arrayBuffer();
-    const invoke = tauriInvoke<string>;
-    if (!invoke) {
-      throw new Error('Native file staging requires the Tauri app');
-    }
-    const path = await invoke('local_stage_drop_file', {
+    const stagedPromise = tauriInvoke<string>('local_stage_drop_file', {
       name: file.name || `drop-${i}`,
       data: b64encode(new Uint8Array(buf)),
     });
+    if (!stagedPromise) {
+      throw new Error('Native file staging requires the Tauri app');
+    }
+    const path = await stagedPromise;
     if (!path) {
       throw new Error('Failed to stage dropped file');
     }

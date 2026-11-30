@@ -11,6 +11,8 @@
   } from '@lucide/svelte';
   import type { RpcClient } from '../lib/rpc';
   import { b64decode, b64encode, tauriInvoke } from '../lib/rpc';
+  import { getTauriInvoke } from '../lib/tauriBridge';
+  import { clampMenuToViewport } from '../lib/contextMenuPosition';
   import { i18n } from '../lib/i18n.svelte';
   import { appConfirm, appPrompt } from '../lib/confirm.svelte';
   import type { LocalEntry, SftpEntry, SshProfileSpec, StoredProfile } from '../lib/types';
@@ -35,6 +37,7 @@
     type RemoteDragPayload,
   } from '../lib/sftpLocal';
   import { resolveDropFilePaths } from '../lib/terminalFileDrag';
+  import { formatByteProgress, formatBytes } from '../lib/formatBytes';
 
   interface SftpSource {
     profileId?: string;
@@ -112,20 +115,10 @@
   let lastDownloadPath = $state<string | null>(null);
   let browseBusy = $state(false);
   let preparingTransfers = $state(false);
-  let transfers = $state<TransferTask[]>([]);
-  let processingTransfers = false;
-  let needsRefreshAfterTransfers = false;
   let transferSeq = 0;
   let appliedRefreshToken: number | null = null;
   const uploadFiles = new Map<string, File>();
-  const downloadEntries = new Map<string, SftpEntry>();
-  const knownRemoteDirs = new Set<string>();
-  const CHUNK_SIZE = 256 * 1024;
   const TEXT_EDIT_MAX_BYTES = 512 * 1024;
-  const TRANSFER_STALL_MS = 45_000;
-  const MAX_AUTO_ATTEMPTS = 3;
-  const RETRY_BACKOFF_MS = [1000, 3000];
-  const TRANSFER_RPC_TIMEOUT_MS = 45_000;
 
   let localCwd = $state('');
   let localEntries = $state<LocalEntry[]>([]);
@@ -155,7 +148,7 @@
 
   let sharedTasks = $state<import('../lib/transferQueue').TransferTask[]>([]);
   const activeTransferCount = $derived(sharedTasks.filter(t => ['queued', 'running', 'canceling'].includes(t.status)).length);
-  const transferQueueItems = $derived(sharedTasks.map(task => ({ id: task.id, name: task.name, status: task.status === 'canceling' ? 'running' as const : task.status === 'interrupted' ? 'error' as const : task.status, percent: task.size ? Math.min(100, Math.round(task.transferred / task.size * 100)) : 0, summary: task.message ?? `${task.transferred} / ${task.size} B` })));
+  const transferQueueItems = $derived(sharedTasks.map(task => ({ id: task.id, name: task.name, status: task.status === 'canceling' ? 'running' as const : task.status === 'interrupted' ? 'error' as const : task.status, percent: task.size ? Math.min(100, Math.round(task.transferred / task.size * 100)) : 0, summary: task.message ?? formatByteProgress(task.transferred, task.size) })));
   const showLocalPaneEffective = $derived(mode === 'modal' && showLocalPane && Boolean(localCwd));
 
   let reportedTransferCount = -1;
@@ -169,8 +162,6 @@
   });
 
   let selectedTransferIds = $state<Set<string>>(new Set());
-  let transferUiFlushScheduled = false;
-  let transferProgressTick: number | null = null;
   let registrySnapshot = '';
   let connectSeq = 0;
   let destroyed = false;
@@ -349,7 +340,7 @@
     if (!localCwd) return;
     const dt = e.dataTransfer;
     if (!dt || dt.files.length === 0) return;
-    const invoke = tauriInvoke<void>;
+    const invoke = getTauriInvoke();
     if (!invoke) {
       onError(i18n.t('sftp.localCopyNeedsNative'));
       return;
@@ -359,7 +350,7 @@
       for (const src of paths) {
         const name = src.split(/[/\\]/).pop() || 'file';
         const dest = joinLocalPath(localCwd, name);
-        await invoke('local_copy_file', { from: src, to: dest });
+        await invoke<void>('local_copy_file', { from: src, to: dest });
       }
       await refreshLocal();
     } catch (err) {
@@ -384,50 +375,6 @@
       status: 'queued',
       localFilePath: payload.path,
     });
-  }
-
-  async function collectLocalDirectoryUploads(dirPath: string, relative: string[]) {
-    const list = await withTransferTimeout('local_list_dir', tauriInvoke<LocalEntry[]>('local_list_dir', { path: dirPath }) ?? Promise.reject(new Error('local file browser is not available')));
-    if (!list) throw new Error('local file browser is not available');
-    for (const entry of list) {
-      const childPath = joinLocalPath(dirPath, entry.name);
-      const childRelative = [...relative, entry.name];
-      if (entry.kind === 'dir') {
-        await collectLocalDirectoryUploads(childPath, childRelative);
-      } else if (entry.kind === 'file') {
-        const id = nextTransferId();
-        enqueueTransfer({
-          id,
-          kind: 'upload',
-          name: childRelative.join('/'),
-          path: joinPathSegments(cwd, childRelative),
-          size: entry.size,
-          transferred: 0,
-          status: 'queued',
-          localFilePath: childPath,
-        });
-      }
-    }
-  }
-
-  async function downloadDirectoryToLocal(remotePath: string, relative: string[], baseDir: string) {
-    if (!sessionId) return;
-    await mkdirLocalRelative(baseDir, relative);
-    const list = sortEntries(await withTransferTimeout('sftp.list', rpc.call<SftpEntry[]>('sftp.list', { id: sessionId, path: remotePath })));
-    for (const entry of list) {
-      const childPath = joinPath(remotePath, entry.name);
-      const childRelative = [...relative, entry.name];
-      if (entry.kind === 'Dir') {
-        await downloadDirectoryToLocal(childPath, childRelative, baseDir);
-      } else if (entry.kind === 'File') {
-        const id = nextTransferId();
-        enqueueDownloadTransfer(entry, childPath, childRelative.join('/'), {
-          id,
-          localBaseDir: baseDir,
-          relativePath: childRelative,
-        });
-      }
-    }
   }
 
   function onRemoteDragStart(e: DragEvent, entry: SftpEntry) {
@@ -522,7 +469,6 @@
       const id = await openSftpBackend();
       if (destroyed || generation !== connectSeq) return false;
       sessionId = id;
-      knownRemoteDirs.clear();
       // Resolve home (".") to an absolute path so navigation is predictable.
       const real = await rpc.call<{ path: string }>('sftp.realpath', { id, path: initialPath || '.' });
       if (destroyed || generation !== connectSeq) return false;
@@ -648,43 +594,6 @@
     return pick;
   }
 
-  async function writeLocalDownloadChunk(
-    task: TransferTask,
-    offset: number,
-    bytes: Uint8Array,
-    create: boolean,
-  ) {
-    const data = b64encode(bytes);
-    if (task.localPath) {
-      const write = tauriInvoke<void>('local_write_chunk', {
-        path: task.localPath,
-        offset,
-        data,
-        create,
-      });
-      if (!write) throw new Error('desktop file writer is not available');
-      await withTransferTimeout('local_write_chunk', write);
-      return;
-    }
-    if (task.localBaseDir && task.relativePath) {
-      const write = tauriInvoke<void>('local_write_relative_chunk', {
-        baseDir: task.localBaseDir,
-        relative: task.relativePath,
-        offset,
-        data,
-        create,
-      });
-      if (!write) throw new Error('desktop file writer is not available');
-      await withTransferTimeout('local_write_relative_chunk', write);
-    }
-  }
-
-  async function mkdirLocalRelative(baseDir: string, relative: string[]) {
-    const mkdir = tauriInvoke<string>('local_mkdir_relative', { baseDir, relative });
-    if (!mkdir) throw new Error('desktop directory writer is not available');
-    await withTransferTimeout('local_mkdir_relative', mkdir);
-  }
-
   async function enter(e: SftpEntry) {
     if (loading || e.kind !== 'Dir') return;
     cwd = joinPath(cwd, e.name);
@@ -736,108 +645,6 @@
     return `sftp-transfer-${Date.now()}-${transferSeq}`;
   }
 
-  function flushTransfersUi() {
-    if (transferUiFlushScheduled) return;
-    transferUiFlushScheduled = true;
-    requestAnimationFrame(() => {
-      transferUiFlushScheduled = false;
-      transfers = [...transfers];
-    });
-  }
-
-  function updateTransfer(id: string, patch: Partial<TransferTask>) {
-    const transfer = transfers.find((candidate) => candidate.id === id);
-    if (!transfer) return;
-    const prevTransferred = transfer.transferred;
-    Object.assign(transfer, patch);
-    if (patch.transferred !== undefined && patch.transferred !== prevTransferred) {
-      transfer.lastProgressAt = Date.now();
-    }
-    flushTransfersUi();
-  }
-
-  function isCanceled(id: string): boolean {
-    return transfers.find((transfer) => transfer.id === id)?.status === 'canceled';
-  }
-
-  function isPaused(id: string): boolean {
-    return transfers.find((transfer) => transfer.id === id)?.status === 'paused';
-  }
-
-  async function waitWhilePaused(id: string) {
-    while (isPaused(id) && !isCanceled(id)) {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-    }
-  }
-
-  function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-  }
-
-  async function withTransferTimeout<T>(label: string, promise: Promise<T>, timeoutMs = TRANSFER_RPC_TIMEOUT_MS): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    try {
-      return await Promise.race([
-        promise,
-        new Promise<T>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`${label}: ${i18n.t('transfer.timeout', { seconds: Math.round(timeoutMs / 1000) })}`)), timeoutMs);
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  }
-
-  async function runTransferWithStallWatch(task: TransferTask): Promise<void> {
-    if (task.kind === 'upload') {
-      await runUpload(task);
-    } else {
-      await runDownload(task);
-    }
-  }
-
-  async function retryOrFailTransfer(task: TransferTask, err: unknown) {
-    const attempts = task.attempts ?? 1;
-    const message = (err as Error).message;
-    if (attempts < MAX_AUTO_ATTEMPTS && !isCanceled(task.id)) {
-      const nextAttempt = attempts + 1;
-      updateTransfer(task.id, {
-        status: 'queued',
-        transferred: 0,
-        message: i18n.t('transfer.retrying', { attempt: nextAttempt, max: MAX_AUTO_ATTEMPTS }),
-        attempts: nextAttempt,
-        startedAt: undefined,
-        lastProgressAt: undefined,
-        finishedAt: undefined,
-      });
-      await sleep(RETRY_BACKOFF_MS[Math.min(nextAttempt - 2, RETRY_BACKOFF_MS.length - 1)] ?? 1000);
-      return;
-    }
-    updateTransfer(task.id, {
-      status: 'error',
-      message: i18n.t('transfer.finalFailed', { attempts, message }),
-      finishedAt: Date.now(),
-    });
-    onError(`transfer ${task.name}: ${message}`);
-  }
-
-  function pauseTransfer(id: string) {
-    const status = transfers.find((transfer) => transfer.id === id)?.status;
-    if (status === 'queued' || status === 'running') {
-      updateTransfer(id, { status: 'paused', message: i18n.t('sftp.paused') });
-    }
-  }
-
-  function resumeTransfer(id: string) {
-    const task = transfers.find((transfer) => transfer.id === id);
-    if (task?.status !== 'paused') return;
-    updateTransfer(id, {
-      status: task.startedAt ? 'running' : 'queued',
-      message: undefined,
-    });
-    void processTransfers();
-  }
-
   function enqueueTransfer(task: TransferTask) {
     if (!sessionId) return;
     const remote = { kind: 'remote' as const, sessionId, profileId: profile?.id ?? source?.profileId, path: task.path, label: target?.name };
@@ -851,96 +658,7 @@
       const localPath = task.localPath ?? (task.localBaseDir && task.relativePath ? task.relativePath.reduce((base, name) => joinLocalPath(base, name), task.localBaseDir) : undefined);
       if (!localPath) { onError('Desktop destination is required'); return; }
       fileService.queue.enqueue({ name: task.name, source: remote, destination: { kind: 'local', path: localPath }, entryKind: 'File', size: task.size });
-      downloadEntries.delete(task.id);
     }
-  }
-
-  async function processTransfers() {
-    if (processingTransfers) return;
-    processingTransfers = true;
-    try {
-      while (true) {
-        const task = transfers.find((candidate) => candidate.status === 'queued');
-        if (!task) {
-          if (needsRefreshAfterTransfers) {
-            needsRefreshAfterTransfers = false;
-            await refresh();
-          }
-          return;
-        }
-        updateTransfer(task.id, { status: 'running', message: undefined, startedAt: Date.now(), lastProgressAt: Date.now(), attempts: task.attempts ?? 1 });
-        try {
-          await runTransferWithStallWatch(task);
-          if (isCanceled(task.id)) continue;
-          updateTransfer(task.id, { status: 'done', transferred: task.size, finishedAt: Date.now() });
-          if (task.kind === 'download') {
-            if (task.localPath) lastDownloadPath = task.localPath;
-            else if (task.localBaseDir) lastDownloadPath = task.localBaseDir;
-          }
-        } catch (e) {
-          if (isCanceled(task.id)) continue;
-          await retryOrFailTransfer(transfers.find((candidate) => candidate.id === task.id) ?? task, e);
-        }
-      }
-    } finally {
-      processingTransfers = false;
-    }
-  }
-
-  async function runUpload(task: TransferTask) {
-    if (!sessionId) throw new Error('SFTP session is not open');
-    const file = uploadFiles.get(task.id);
-    const localPath = task.localFilePath;
-    if (!file && !localPath) throw new Error('local file is not available');
-    const totalSize = file?.size ?? task.size;
-    const destinationDir = parentPath(task.path);
-    if (destinationDir !== '/' && destinationDir !== '.') {
-      updateTransfer(task.id, { message: 'Preparing directories' });
-      await ensureRemoteDir(destinationDir);
-    }
-    updateTransfer(task.id, { message: undefined });
-    if (totalSize === 0) {
-      await withTransferTimeout('sftp.writeChunk', rpc.call('sftp.writeChunk', {
-        id: sessionId,
-        path: task.path,
-        offset: 0,
-        data: '',
-        create: true,
-      }));
-      updateTransfer(task.id, { transferred: 0 });
-      return;
-    }
-    let offset = 0;
-    while (offset < totalSize) {
-      await waitWhilePaused(task.id);
-      if (isCanceled(task.id)) return;
-      let bytes: Uint8Array;
-      if (file) {
-        const chunk = file.slice(offset, Math.min(totalSize, offset + CHUNK_SIZE));
-        bytes = new Uint8Array(await chunk.arrayBuffer());
-      } else if (localPath) {
-        const len = Math.min(CHUNK_SIZE, totalSize - offset);
-        const r = await withTransferTimeout('local_read_chunk', tauriInvoke<{ data: string }>('local_read_chunk', {
-          path: localPath,
-          offset,
-          len,
-        }) ?? Promise.reject(new Error('desktop file reader is not available')));
-        if (!r) throw new Error('desktop file reader is not available');
-        bytes = b64decode(r.data);
-      } else {
-        throw new Error('local file is not available');
-      }
-      await withTransferTimeout('sftp.writeChunk', rpc.call('sftp.writeChunk', {
-        id: sessionId,
-        path: task.path,
-        offset,
-        data: b64encode(bytes),
-        create: offset === 0,
-      }));
-      offset += bytes.byteLength;
-      updateTransfer(task.id, { transferred: offset });
-    }
-    needsRefreshAfterTransfers = true;
   }
 
   $effect(() => {
@@ -990,17 +708,6 @@
     appliedRefreshToken = token;
     if (sessionId) void refresh();
   });
-
-  function clampMenuToViewport(x: number, y: number, el: HTMLDivElement | null): { x: number; y: number } {
-    if (!el) return { x, y };
-    const pad = 8;
-    const maxX = Math.max(pad, window.innerWidth - el.offsetWidth - pad);
-    const maxY = Math.max(pad, window.innerHeight - el.offsetHeight - pad);
-    return {
-      x: Math.min(Math.max(pad, x), maxX),
-      y: Math.min(Math.max(pad, y), maxY),
-    };
-  }
 
   function clearRemoteSelection() {
     selectedRemoteNames = new Set();
@@ -1140,83 +847,6 @@
 
   const otherSftpSessions = $derived(sftpSessionRegistry.others(registryId));
 
-  async function ensureRemoteDirOn(sid: string, path: string, dirCache: Set<string>) {
-    const normalized = normalizeRemotePath(path);
-    if (normalized === '/' || normalized === '.') return;
-    const absolute = normalized.startsWith('/');
-    const segments = normalized.split('/').filter(Boolean);
-    let cursor = absolute ? '/' : '.';
-    for (const segment of segments) {
-      cursor = joinPath(cursor, segment);
-      if (dirCache.has(cursor)) continue;
-      try {
-        const entry = await withTransferTimeout('sftp.stat', rpc.call<SftpEntry>('sftp.stat', { id: sid, path: cursor }));
-        if (entry.kind !== 'Dir') throw new Error(`${cursor} exists and is not a directory`);
-      } catch (e) {
-        try {
-          await withTransferTimeout('sftp.mkdir', rpc.call('sftp.mkdir', { id: sid, path: cursor }));
-        } catch (mkdirError) {
-          const entry = await withTransferTimeout('sftp.stat', rpc.call<SftpEntry>('sftp.stat', { id: sid, path: cursor })).catch(() => null);
-          if (entry?.kind !== 'Dir') throw mkdirError;
-        }
-      }
-      dirCache.add(cursor);
-    }
-  }
-
-  async function copyRemoteFileBetweenSessions(
-    srcSid: string,
-    srcPath: string,
-    destSid: string,
-    destPath: string,
-    size: number,
-  ) {
-    if (size === 0) {
-      await withTransferTimeout('sftp.writeChunk', rpc.call('sftp.writeChunk', { id: destSid, path: destPath, offset: 0, data: '', create: true }));
-      return;
-    }
-    let offset = 0;
-    while (offset < size) {
-      const len = Math.min(CHUNK_SIZE, size - offset);
-      const r = await withTransferTimeout('sftp.readChunk', rpc.call<{ data: string }>('sftp.readChunk', {
-        id: srcSid,
-        path: srcPath,
-        offset,
-        len,
-      }));
-      const bytes = b64decode(r.data);
-      if (bytes.byteLength === 0) break;
-      await withTransferTimeout('sftp.writeChunk', rpc.call('sftp.writeChunk', {
-        id: destSid,
-        path: destPath,
-        offset,
-        data: b64encode(bytes),
-        create: offset === 0,
-      }));
-      offset += bytes.byteLength;
-    }
-  }
-
-  async function copyRemoteDirBetweenSessions(
-    srcSid: string,
-    srcPath: string,
-    destSid: string,
-    destPath: string,
-    dirCache: Set<string>,
-  ) {
-    await ensureRemoteDirOn(destSid, destPath, dirCache);
-    const list = sortEntries(await withTransferTimeout('sftp.list', rpc.call<SftpEntry[]>('sftp.list', { id: srcSid, path: srcPath })));
-    for (const entry of list) {
-      const childSrc = joinPath(srcPath, entry.name);
-      const childDest = joinPath(destPath, entry.name);
-      if (entry.kind === 'Dir') {
-        await copyRemoteDirBetweenSessions(srcSid, childSrc, destSid, childDest, dirCache);
-      } else if (entry.kind === 'File') {
-        await copyRemoteFileBetweenSessions(srcSid, childSrc, destSid, childDest, entry.size);
-      }
-    }
-  }
-
   async function receiveRemoteDrop(payload: RemoteDragPayload) {
     if (!sessionId || !payload.sourceSessionId) {
       onError(i18n.t('sftp.crossTransferUnavailable'));
@@ -1280,12 +910,12 @@
   }
 
   function selectAllTransfers() {
-    selectedTransferIds = new Set(transfers.map((t) => t.id));
+    selectedTransferIds = new Set(sharedTasks.map((t) => t.id));
   }
 
   function invertTransferSelection() {
     const next = new Set<string>();
-    for (const t of transfers) {
+    for (const t of sharedTasks) {
       if (!selectedTransferIds.has(t.id)) next.add(t.id);
     }
     selectedTransferIds = next;
@@ -1296,125 +926,8 @@
   }
 
   function removeSelectedTransfers() {
-    const remove = selectedTransferIds;
-    for (const id of remove) {
-      const task = transfers.find((t) => t.id === id);
-      if (task && (task.status === 'queued' || task.status === 'running' || task.status === 'paused')) {
-        cancelTransfer(id);
-      }
-      uploadFiles.delete(id);
-      downloadEntries.delete(id);
-    }
-    transfers = transfers.filter((t) => !remove.has(t.id));
+    fileService.queue.remove(selectedTransferIds);
     clearTransferSelection();
-  }
-
-  function clearAllTransfers() {
-    cancelActiveTransfers();
-    uploadFiles.clear();
-    downloadEntries.clear();
-    transfers = [];
-    clearTransferSelection();
-  }
-
-  async function ensureRemoteDir(path: string) {
-    if (!sessionId) throw new Error('SFTP session is not open');
-    const normalized = normalizeRemotePath(path);
-    if (normalized === '/' || normalized === '.') return;
-    const absolute = normalized.startsWith('/');
-    const segments = normalized.split('/').filter(Boolean);
-    let cursor = absolute ? '/' : '.';
-    for (const segment of segments) {
-      cursor = joinPath(cursor, segment);
-      if (knownRemoteDirs.has(cursor)) continue;
-      try {
-        const entry = await withTransferTimeout('sftp.stat', rpc.call<SftpEntry>('sftp.stat', { id: sessionId, path: cursor }));
-        if (entry.kind !== 'Dir') throw new Error(`${cursor} exists and is not a directory`);
-      } catch (e) {
-        try {
-          await withTransferTimeout('sftp.mkdir', rpc.call('sftp.mkdir', { id: sessionId, path: cursor }));
-        } catch (mkdirError) {
-          const entry = await withTransferTimeout('sftp.stat', rpc.call<SftpEntry>('sftp.stat', { id: sessionId, path: cursor }))
-            .catch(() => null);
-          if (entry?.kind !== 'Dir') {
-            throw mkdirError;
-          }
-        }
-      }
-      knownRemoteDirs.add(cursor);
-    }
-  }
-
-  async function runDownload(task: TransferTask) {
-    if (!sessionId) throw new Error('SFTP session is not open');
-    const entry = downloadEntries.get(task.id);
-    if (!entry) throw new Error('remote file is not available');
-    const writesToDisk = Boolean(task.localPath || (task.localBaseDir && task.relativePath));
-    const chunks: Uint8Array[] = [];
-    if (writesToDisk && entry.size === 0) {
-      await writeLocalDownloadChunk(task, 0, new Uint8Array(), true);
-      updateTransfer(task.id, { transferred: 0 });
-      return;
-    }
-    let offset = 0;
-    while (offset < entry.size) {
-      await waitWhilePaused(task.id);
-      if (isCanceled(task.id)) return;
-      const len = Math.min(CHUNK_SIZE, entry.size - offset);
-      const r = await withTransferTimeout('sftp.readChunk', rpc.call<{ data: string }>('sftp.readChunk', {
-        id: sessionId,
-        path: task.path,
-        offset,
-        len,
-      }));
-      const bytes = b64decode(r.data);
-      if (bytes.byteLength === 0) break;
-      if (writesToDisk) {
-        await writeLocalDownloadChunk(task, offset, bytes, offset === 0);
-      } else {
-        chunks.push(bytes);
-      }
-      offset += bytes.byteLength;
-      updateTransfer(task.id, { transferred: offset });
-    }
-    if (isCanceled(task.id)) return;
-    if (writesToDisk) return;
-    const blob = new Blob(chunks.map((chunk) => new Uint8Array(chunk)), { type: 'application/octet-stream' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = entry.name;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
-  function cancelTransfer(id: string) {
-    const status = transfers.find((transfer) => transfer.id === id)?.status;
-    if (status === 'done' || status === 'error') return;
-    updateTransfer(id, { status: 'canceled', message: 'Canceled' });
-  }
-
-  function cancelActiveTransfers() {
-    for (const task of transfers) {
-      if (task.status === 'queued' || task.status === 'running' || task.status === 'paused') {
-        updateTransfer(task.id, { status: 'canceled', message: 'Canceled' });
-      }
-    }
-  }
-
-  function clearFinishedTransfers() {
-    const finished = new Set(
-      transfers
-        .filter((transfer) =>
-          transfer.status === 'done' || transfer.status === 'error' || transfer.status === 'canceled',
-        )
-        .map((transfer) => transfer.id),
-    );
-    for (const id of finished) {
-      uploadFiles.delete(id);
-      downloadEntries.delete(id);
-    }
-    transfers = transfers.filter((transfer) => !finished.has(transfer.id));
   }
 
   function startInlineRename(e: SftpEntry) {
@@ -1487,7 +1000,6 @@
     if (savePath) lastDownloadPath = savePath;
     const id = nextTransferId();
     const path = joinPath(cwd, e.name);
-    downloadEntries.set(id, e);
     enqueueDownloadTransfer(e, path, e.name, {
       id,
       localPath: savePath,
@@ -1500,7 +1012,6 @@
     name: string,
     extra: Pick<TransferTask, 'id'> & Partial<TransferTask>,
   ) {
-    downloadEntries.set(extra.id, entry);
     enqueueTransfer({
       id: extra.id,
       kind: 'download',
@@ -1531,26 +1042,6 @@
       onError(`download folder ${e.name}: ${(err as Error).message}`);
     } finally {
       preparingTransfers = false;
-    }
-  }
-
-  async function collectDirectoryDownloads(remotePath: string, relative: string[], baseDir: string) {
-    if (!sessionId) return;
-    await mkdirLocalRelative(baseDir, relative);
-    const list = sortEntries(await withTransferTimeout('sftp.list', rpc.call<SftpEntry[]>('sftp.list', { id: sessionId, path: remotePath })));
-    for (const entry of list) {
-      const childPath = joinPath(remotePath, entry.name);
-      const childRelative = [...relative, entry.name];
-      if (entry.kind === 'Dir') {
-        await collectDirectoryDownloads(childPath, childRelative, baseDir);
-      } else if (entry.kind === 'File') {
-        const id = nextTransferId();
-        enqueueDownloadTransfer(entry, childPath, childRelative.join('/'), {
-          id,
-          localBaseDir: baseDir,
-          relativePath: childRelative,
-        });
-      }
     }
   }
 
@@ -1607,32 +1098,7 @@
   }
 
   function formatSize(n: number): string {
-    if (n < 1024) return `${n} B`;
-    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-    if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
-    return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
-  }
-
-  function transferPercent(task: TransferTask): number {
-    if (task.size <= 0) return task.status === 'done' ? 100 : 0;
-    return Math.min(100, Math.round((task.transferred / task.size) * 100));
-  }
-
-  function transferSummary(task: TransferTask): string {
-    if (task.status === 'queued') return i18n.t('sftp.transferQueued');
-    if (task.status === 'paused') return task.message ?? i18n.t('sftp.paused');
-    if (task.status === 'running') {
-      const last = task.lastProgressAt ?? task.startedAt ?? Date.now();
-      const idleMs = Date.now() - last;
-      if (idleMs > TRANSFER_STALL_MS) {
-        return i18n.t('transfer.waitingServer', { seconds: Math.round(idleMs / 1000) })
-          + ` · ${formatSize(task.transferred)} / ${formatSize(task.size)}`;
-      }
-      return task.message ?? `${formatSize(task.transferred)} / ${formatSize(task.size)}`;
-    }
-    if (task.status === 'done') return i18n.t('sftp.transferDone');
-    if (task.status === 'canceled') return i18n.t('sftp.transferCanceled');
-    return task.message ?? i18n.t('sftp.transferFailed');
+    return formatBytes(n);
   }
 
   let breadcrumbs = $derived.by(() => {
@@ -1666,9 +1132,11 @@
       defaultDownloadDir = picked;
       lastDownloadPath = picked;
       try {
+        const cur = await rpc.call<{ value: unknown }>('settings.get', { key: 'sftp' });
+        const base = cur?.value && typeof cur.value === 'object' ? (cur.value as Record<string, unknown>) : {};
         await rpc.call('settings.set', {
           key: 'sftp',
-          value: { defaultDownloadDir: picked },
+          value: { ...base, defaultDownloadDir: picked },
         });
       } catch (e) {
         onError(`sftp settings: ${(e as Error).message}`);
@@ -1680,9 +1148,6 @@
 
   onMount(() => {
     const unsubscribe = fileService.queue.subscribe(() => { sharedTasks = fileService.queue.tasks.map(t => ({ ...t })); });
-    transferProgressTick = window.setInterval(() => {
-      if (transfers.some((task) => task.status === 'running')) flushTransfersUi();
-    }, 5000);
     void (async () => {
       await loadSftpSettings();
       await initLocalPane();
@@ -1691,7 +1156,6 @@
   });
 
   onDestroy(() => {
-    if (transferProgressTick !== null) window.clearInterval(transferProgressTick);
     sftpSessionRegistry.unregister(registryId);
     destroyed = true;
     connectSeq++;

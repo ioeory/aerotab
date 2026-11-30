@@ -58,6 +58,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+#[cfg(feature = "desktop")]
 use tauri::Emitter;
 use tokio::sync::{mpsc, Mutex};
 use tokio::time::timeout;
@@ -85,7 +86,22 @@ use crate::sync::{BlobStore, Group, OplogDriver, OplogStats, RecordId, SyncEngin
 use crate::terminal::engine::{SessionOutput, SharedOutput};
 use crate::terminal::{PtyChannel, PtySize};
 
-static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
+pub type AppEventSink = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
+static EVENT_SINK: OnceLock<AppEventSink> = OnceLock::new();
+
+pub fn set_event_sink(sink: AppEventSink) {
+    let _ = EVENT_SINK.set(sink);
+}
+
+fn emit_app_event(event: &str, payload: Value) -> bool {
+    if let Some(sink) = EVENT_SINK.get() {
+        sink(event, payload);
+        true
+    } else {
+        false
+    }
+}
 
 #[derive(Debug, Deserialize)]
 struct OpenLocalParams {
@@ -243,23 +259,26 @@ pub fn set_parent_hwnd(hwnd: usize) {
     crate::native_terminal::embed::set_parent_hwnd(hwnd);
 }
 
-/// Store the Tauri AppHandle so native-terminal RPCs can access the window.
+/// Store the Tauri AppHandle so native-terminal RPCs and event emitters can access the window.
+#[cfg(feature = "desktop")]
 pub fn set_app_handle(app: tauri::AppHandle) {
     crate::native_terminal::embed::set_app_handle(app.clone());
-    let _ = APP_HANDLE.set(app);
+    set_event_sink(Arc::new(move |event, payload| {
+        let _ = app.emit(event, payload);
+    }));
 }
 
 /// Request the desktop to open one visible SSH tab using its normal connection flow.
 /// No backend session is created here, preventing orphan/duplicate sessions.
 pub fn mcp_open_terminal(profile_id: &str) -> Result<(), String> {
-    let app = APP_HANDLE
-        .get()
-        .ok_or_else(|| "Visible terminals require the AeroTab desktop application".to_string())?;
-    app.emit(
+    if emit_app_event(
         "aerotab:mcp-open-terminal",
         serde_json::json!({ "profileId": profile_id }),
-    )
-    .map_err(|error| error.to_string())
+    ) {
+        Ok(())
+    } else {
+        Err("Visible terminals require the AeroTab desktop application".to_string())
+    }
 }
 
 /// Discriminated union over the channel kinds we know how to drive.
@@ -944,6 +963,29 @@ async fn require_engine(st: &AppState) -> Result<Arc<SyncEngine>, RpcError> {
 
 // --- secret.* -------------------------------------------------------------
 
+fn validate_rpc_secret_account(account: Option<&str>, is_read: bool) -> Result<(), RpcError> {
+    let Some(raw) = account else {
+        return Ok(());
+    };
+    if raw.chars().any(char::is_control) || raw.trim().is_empty() {
+        return Err(invalid_params("invalid secret account"));
+    }
+    let lower = raw.trim().to_ascii_lowercase();
+    let protected = lower == "ai"
+        || lower.starts_with("ai.")
+        || lower == "mcp"
+        || lower.starts_with("mcp.")
+        || lower == "oauth"
+        || lower.starts_with("oauth.")
+        || lower == "sync.drive.oauth";
+    if protected || (is_read && lower == "sync.s3.credentials") {
+        return Err(invalid_params(
+            "protected keyring account cannot be accessed via secret RPC",
+        ));
+    }
+    Ok(())
+}
+
 fn register_secret(dispatcher: &Dispatcher, _state: Arc<AppState>) {
     #[derive(Debug, Deserialize)]
     struct AcctSecret {
@@ -960,20 +1002,24 @@ fn register_secret(dispatcher: &Dispatcher, _state: Arc<AppState>) {
     dispatcher.register("secret.setMaster", |params| async move {
         let p: AcctSecret =
             serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+        validate_rpc_secret_account(p.account.as_deref(), false)?;
         secret::set_master(p.account.as_deref(), &p.secret).map_err(|e| internal(e.to_string()))?;
         Ok(Value::Null)
     });
     dispatcher.register("secret.getMaster", |params| async move {
         let p: Acct = serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+        validate_rpc_secret_account(p.account.as_deref(), true)?;
         let s = secret::get_master(p.account.as_deref()).map_err(|e| internal(e.to_string()))?;
         Ok(json!({ "secret": s }))
     });
     dispatcher.register("secret.hasMaster", |params| async move {
         let p: Acct = serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+        validate_rpc_secret_account(p.account.as_deref(), false)?;
         Ok(json!({ "has": secret::has_master(p.account.as_deref()) }))
     });
     dispatcher.register("secret.clearMaster", |params| async move {
         let p: Acct = serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+        validate_rpc_secret_account(p.account.as_deref(), false)?;
         secret::clear_master(p.account.as_deref()).map_err(|e| internal(e.to_string()))?;
         Ok(Value::Null)
     });
@@ -1985,33 +2031,29 @@ struct RelayTransferFileEvent {
 }
 
 fn emit_relay_progress(transfer_id: &str, path: &str, offset: u64, total: u64) {
-    if let Some(app) = APP_HANDLE.get() {
-        let _ = app.emit(
-            "transfer:relay-progress",
-            RelayTransferProgressEvent {
-                transfer_id: transfer_id.to_string(),
-                path: path.to_string(),
-                offset,
-                total,
-            },
-        );
-    } else {
-        tracing::warn!("relay progress event dropped: AppHandle not set");
+    let payload = serde_json::to_value(RelayTransferProgressEvent {
+        transfer_id: transfer_id.to_string(),
+        path: path.to_string(),
+        offset,
+        total,
+    });
+    if let Ok(payload) = payload {
+        if !emit_app_event("transfer:relay-progress", payload) {
+            tracing::warn!("relay progress event dropped: event sink not set");
+        }
     }
 }
 
 fn emit_relay_file(transfer_id: &str, path: &str, total: u64) {
-    if let Some(app) = APP_HANDLE.get() {
-        let _ = app.emit(
-            "transfer:relay-file",
-            RelayTransferFileEvent {
-                transfer_id: transfer_id.to_string(),
-                path: path.to_string(),
-                total,
-            },
-        );
-    } else {
-        tracing::warn!("relay file event dropped: AppHandle not set");
+    let payload = serde_json::to_value(RelayTransferFileEvent {
+        transfer_id: transfer_id.to_string(),
+        path: path.to_string(),
+        total,
+    });
+    if let Ok(payload) = payload {
+        if !emit_app_event("transfer:relay-file", payload) {
+            tracing::warn!("relay file event dropped: event sink not set");
+        }
     }
 }
 
@@ -2028,26 +2070,20 @@ struct DirectTransferProgressEvent {
 }
 
 fn emit_direct_heartbeat(transfer_id: &str) {
-    if let Some(app) = APP_HANDLE.get() {
-        let _ = app.emit(
-            "transfer:direct-heartbeat",
-            DirectTransferHeartbeatEvent {
-                transfer_id: transfer_id.to_string(),
-            },
-        );
+    if let Ok(payload) = serde_json::to_value(DirectTransferHeartbeatEvent {
+        transfer_id: transfer_id.to_string(),
+    }) {
+        let _ = emit_app_event("transfer:direct-heartbeat", payload);
     }
 }
 
 fn emit_direct_progress(transfer_id: &str, percent: Option<u8>, transferred_hint: Option<u64>) {
-    if let Some(app) = APP_HANDLE.get() {
-        let _ = app.emit(
-            "transfer:direct-progress",
-            DirectTransferProgressEvent {
-                transfer_id: transfer_id.to_string(),
-                percent,
-                transferred_hint,
-            },
-        );
+    if let Ok(payload) = serde_json::to_value(DirectTransferProgressEvent {
+        transfer_id: transfer_id.to_string(),
+        percent,
+        transferred_hint,
+    }) {
+        let _ = emit_app_event("transfer:direct-progress", payload);
     }
 }
 
@@ -3256,6 +3292,61 @@ async fn require_settings(state: &AppState) -> Result<SettingsStore, RpcError> {
         .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams, "settings not configured"))
 }
 
+fn redact_settings_entry(key: &str, value: &mut Value) {
+    if key == "ai" {
+        if let Some(map) = value.as_object_mut() {
+            map.remove("apiKey");
+        }
+    }
+}
+
+async fn validate_setting_write(st: &AppState, key: &str, value: &Value) -> Result<(), RpcError> {
+    if key == "ai" || key.starts_with("ai.") {
+        return Err(invalid_params(
+            "AI configuration must use device-local ai.config / keyring RPCs",
+        ));
+    }
+    if key == crate::profile_inheritance::SETTINGS_KEY {
+        let defaults = crate::profile_inheritance::parse_defaults(value).map_err(invalid_params)?;
+        let profiles = match st.profiles.lock().await.clone() {
+            Some(store) => store.list().await.map_err(|e| internal(e.to_string()))?,
+            None => vec![],
+        };
+        let previous = load_group_defaults(st).await?;
+        let changed = defaults
+            .iter()
+            .map(|(path, fields)| {
+                let changed_fields = fields
+                    .iter()
+                    .filter(|(field, value)| {
+                        previous.get(path).and_then(|old| old.get(*field)) != Some(*value)
+                    })
+                    .map(|(field, value)| (field.clone(), value.clone()))
+                    .collect();
+                (path.clone(), changed_fields)
+            })
+            .collect();
+        let effective = crate::profile_inheritance::merge_catalog(&profiles, &defaults)
+            .map_err(invalid_params)?;
+        crate::profile_inheritance::validate_default_references(
+            &changed,
+            &effective,
+            &load_proxies(st).await?,
+        )
+        .map_err(invalid_params)?;
+        let old = crate::profile_inheritance::merge_catalog(&profiles, &previous)
+            .map_err(invalid_params)?;
+        let affected = effective
+            .iter()
+            .zip(&old)
+            .filter(|(new, old)| serde_json::to_value(new).ok() != serde_json::to_value(old).ok())
+            .map(|(p, _)| p.id)
+            .collect();
+        validate_affected_profiles(st, &effective, affected).await?;
+    }
+    Ok(())
+}
+
 fn register_settings(dispatcher: &Dispatcher, state: Arc<AppState>) {
     #[derive(Debug, Deserialize)]
     struct ConfigureParams {
@@ -3307,54 +3398,8 @@ fn register_settings(dispatcher: &Dispatcher, state: Arc<AppState>) {
             async move {
                 let p: SetParams =
                     serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
-                if p.key == "ai" || p.key.starts_with("ai.") {
-                    return Err(invalid_params(
-                        "AI configuration must use device-local ai.config / keyring RPCs",
-                    ));
-                }
                 let store = require_settings(&st).await?;
-                if p.key == crate::profile_inheritance::SETTINGS_KEY {
-                    let defaults = crate::profile_inheritance::parse_defaults(&p.value)
-                        .map_err(invalid_params)?;
-                    let profiles = match st.profiles.lock().await.clone() {
-                        Some(store) => store.list().await.map_err(|e| internal(e.to_string()))?,
-                        None => vec![],
-                    };
-                    let previous = load_group_defaults(&st).await?;
-                    let changed = defaults
-                        .iter()
-                        .map(|(path, fields)| {
-                            let changed_fields = fields
-                                .iter()
-                                .filter(|(field, value)| {
-                                    previous.get(path).and_then(|old| old.get(*field))
-                                        != Some(*value)
-                                })
-                                .map(|(field, value)| (field.clone(), value.clone()))
-                                .collect();
-                            (path.clone(), changed_fields)
-                        })
-                        .collect();
-                    let effective = crate::profile_inheritance::merge_catalog(&profiles, &defaults)
-                        .map_err(invalid_params)?;
-                    crate::profile_inheritance::validate_default_references(
-                        &changed,
-                        &effective,
-                        &load_proxies(&st).await?,
-                    )
-                    .map_err(invalid_params)?;
-                    let old = crate::profile_inheritance::merge_catalog(&profiles, &previous)
-                        .map_err(invalid_params)?;
-                    let affected = effective
-                        .iter()
-                        .zip(&old)
-                        .filter(|(new, old)| {
-                            serde_json::to_value(new).ok() != serde_json::to_value(old).ok()
-                        })
-                        .map(|(p, _)| p.id)
-                        .collect();
-                    validate_affected_profiles(&st, &effective, affected).await?;
-                }
+                validate_setting_write(&st, &p.key, &p.value).await?;
                 store
                     .set(&p.key, &p.value)
                     .map_err(|e| internal(e.to_string()))?;
@@ -3370,11 +3415,7 @@ fn register_settings(dispatcher: &Dispatcher, state: Arc<AppState>) {
                 let store = require_settings(&st).await?;
                 let mut entries = store.all().map_err(|e| internal(e.to_string()))?;
                 for entry in &mut entries {
-                    if entry.key == "ai" {
-                        if let Some(value) = entry.value.as_object_mut() {
-                            value.remove("apiKey");
-                        }
-                    }
+                    redact_settings_entry(&entry.key, &mut entry.value);
                 }
                 serde_json::to_value(entries).map_err(|e| internal(e.to_string()))
             }
@@ -3413,7 +3454,8 @@ fn register_settings(dispatcher: &Dispatcher, state: Arc<AppState>) {
                 let store = require_settings(&st).await?;
                 let entries = store.all().map_err(|e| internal(e.to_string()))?;
                 let mut map = serde_yaml::Mapping::new();
-                for e in entries {
+                for mut e in entries {
+                    redact_settings_entry(&e.key, &mut e.value);
                     let v: serde_yaml::Value =
                         serde_yaml::to_value(&e.value).map_err(|err| internal(err.to_string()))?;
                     map.insert(serde_yaml::Value::String(e.key), v);
@@ -3445,10 +3487,7 @@ fn register_settings(dispatcher: &Dispatcher, state: Arc<AppState>) {
                     _ => return Err(invalid_params("top-level YAML must be a mapping")),
                 };
                 let store = require_settings(&st).await?;
-                if p.replace {
-                    store.reset().map_err(|e| internal(e.to_string()))?;
-                }
-                let mut written = 0usize;
+                let mut pending = Vec::with_capacity(map.len());
                 for (k, v) in map {
                     let key = match k {
                         serde_yaml::Value::String(s) => s,
@@ -3459,6 +3498,14 @@ fn register_settings(dispatcher: &Dispatcher, state: Arc<AppState>) {
                     };
                     let json_v: Value =
                         serde_json::to_value(v).map_err(|e| internal(e.to_string()))?;
+                    validate_setting_write(&st, &key, &json_v).await?;
+                    pending.push((key, json_v));
+                }
+                if p.replace {
+                    store.reset().map_err(|e| internal(e.to_string()))?;
+                }
+                let mut written = 0usize;
+                for (key, json_v) in pending {
                     store
                         .set(&key, &json_v)
                         .map_err(|e| internal(e.to_string()))?;
@@ -3574,6 +3621,15 @@ mod maintenance_commands;
 #[path = "sync/projection.rs"]
 mod projection;
 
+fn resolve_sync_kdf_params(test_cheap_kdf: bool) -> KdfParams {
+    #[cfg(test)]
+    if test_cheap_kdf {
+        return KdfParams::test_cheap();
+    }
+    let _ = test_cheap_kdf;
+    KdfParams::DEFAULT
+}
+
 fn register_sync(dispatcher: &Dispatcher, state: Arc<AppState>) {
     cloud_commands::register(dispatcher, state.clone());
     maintenance_commands::register(dispatcher, state.clone());
@@ -3595,11 +3651,7 @@ fn register_sync(dispatcher: &Dispatcher, state: Arc<AppState>) {
                 );
                 let backend = Arc::new(WebDavBackend::with_auth(p.base_url, p.user, p.password));
                 let blobs: Arc<dyn BlobStore> = backend.clone();
-                let params_kdf = if p.test_cheap_kdf {
-                    KdfParams::test_cheap()
-                } else {
-                    KdfParams::DEFAULT
-                };
+                let params_kdf = resolve_sync_kdf_params(p.test_cheap_kdf);
                 let device_id = if let Some(dir) = p.state_dir.as_ref() {
                     crate::sync::persistence::device_identity(
                         std::path::Path::new(dir),
@@ -3733,11 +3785,7 @@ fn register_sync(dispatcher: &Dispatcher, state: Arc<AppState>) {
                 let target = backend.target_identity();
                 let blobs: Arc<dyn BlobStore> = Arc::new(backend.clone());
                 let backend_dyn: Arc<dyn crate::sync::SyncBackend> = Arc::new(backend);
-                let params_kdf = if p.test_cheap_kdf {
-                    KdfParams::test_cheap()
-                } else {
-                    KdfParams::DEFAULT
-                };
+                let params_kdf = resolve_sync_kdf_params(p.test_cheap_kdf);
                 let device_id = if let Some(dir) = p.state_dir.as_ref() {
                     crate::sync::persistence::device_identity(
                         std::path::Path::new(dir),
@@ -8205,6 +8253,100 @@ mod tests {
         assert_eq!(item.user.as_deref(), Some("devops"));
         assert!(matches!(item.auth, Some(AuthMethod::VaultRef { .. })));
         assert!(item.profile.is_some());
+    }
+
+    #[tokio::test]
+    async fn secret_rpc_blocks_protected_accounts() {
+        let d = Dispatcher::new();
+        register_all(&d, AppState::new());
+        for acct in [
+            "ai.modelKey",
+            "ai.providerKey.p1",
+            "ai.mcpAuth.m1",
+            "mcp.apiKey",
+            "oauth.github",
+            "oauth.gitlab",
+            "sync.drive.oauth",
+            "",
+            "bad\naccount",
+        ] {
+            for method in [
+                "secret.getMaster",
+                "secret.setMaster",
+                "secret.hasMaster",
+                "secret.clearMaster",
+            ] {
+                let params = if method == "secret.setMaster" {
+                    json!({ "account": acct, "secret": "x" })
+                } else {
+                    json!({ "account": acct })
+                };
+                let resp = d.dispatch(req(method, params)).await;
+                assert_eq!(
+                    resp.error.as_ref().map(|e| e.code),
+                    Some(ErrorCode::InvalidParams as i32),
+                    "{method} should reject {acct:?}"
+                );
+            }
+        }
+        let s3_read = d
+            .dispatch(req(
+                "secret.getMaster",
+                json!({ "account": "sync.s3.credentials" }),
+            ))
+            .await;
+        assert_eq!(
+            s3_read.error.as_ref().map(|e| e.code),
+            Some(ErrorCode::InvalidParams as i32)
+        );
+    }
+
+    #[tokio::test]
+    async fn settings_yaml_validates_writes_and_redacts_legacy_ai_key() {
+        let d = Dispatcher::new();
+        let state = AppState::new();
+        register_all(&d, state.clone());
+        let dir = std::env::temp_dir().join(format!("yaml-sec-{}", Uuid::new_v4()));
+        assert!(d
+            .dispatch(req("settings.configure", json!({ "path": dir })))
+            .await
+            .error
+            .is_none());
+        assert!(d
+            .dispatch(req(
+                "settings.set",
+                json!({ "key": "appearance", "value": { "fontSize": 14 } })
+            ))
+            .await
+            .error
+            .is_none());
+
+        // loadYaml with replace=true must reject ai.* BEFORE wiping existing settings.
+        let bad = d
+            .dispatch(req(
+                "settings.loadYaml",
+                json!({ "yaml": "ai.providers:\n  - id: x\n", "replace": true }),
+            ))
+            .await;
+        assert!(bad.error.is_some());
+        let kept = d
+            .dispatch(req("settings.get", json!({ "key": "appearance" })))
+            .await;
+        assert_eq!(kept.result.unwrap()["value"]["fontSize"], json!(14));
+
+        // Direct store legacy ai.apiKey must be redacted by dumpYaml.
+        {
+            let store = state.settings.lock().await.clone().unwrap();
+            store
+                .set("ai", &json!({ "apiKey": "sk-secret", "enabled": true }))
+                .unwrap();
+        }
+        let dumped = d.dispatch(req("settings.dumpYaml", json!({}))).await;
+        assert!(dumped.error.is_none());
+        let yaml = dumped.result.unwrap()["yaml"].as_str().unwrap().to_string();
+        assert!(!yaml.contains("sk-secret"));
+        assert!(!yaml.contains("apiKey"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
