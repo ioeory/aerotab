@@ -54,7 +54,7 @@ cargo fmt --all
 cargo fmt --all -- --check
 cargo check --features desktop
 cargo clippy --workspace --all-targets --features desktop -- -D warnings
-cargo clippy --no-default-features --bin aerotab-web -- -D warnings
+cargo clippy -p aerotab-core --no-default-features --bin aerotab-web -- -D warnings
 cargo test --lib --features desktop -- --test-threads=1
 cd apps/ui && npm run check && npm run build
 ```
@@ -88,7 +88,7 @@ docker pull ghcr.io/<owner>/<repo>-web:0.3.9
 ```bash
 cd apps/ui && npm install && npm run build
 cd ..
-cargo run --no-default-features --bin aerotab-web -- \
+cargo run -p aerotab-core --no-default-features --bin aerotab-web -- \
   --bind 127.0.0.1:7443 \
   --ui-dir apps/ui/dist \
   --password 'replace-with-strong-password'

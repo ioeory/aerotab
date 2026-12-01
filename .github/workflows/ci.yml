@@ -38,7 +38,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --features desktop -- -D warnings
-      - run: cargo clippy --no-default-features --bin aerotab-web -- -D warnings
+      - run: cargo clippy -p aerotab-core --no-default-features --bin aerotab-web -- -D warnings
       - run: cargo test --lib --features desktop -- --test-threads=1
 
   rust:

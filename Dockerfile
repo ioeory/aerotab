@@ -26,7 +26,7 @@ COPY src-tauri ./src-tauri
 COPY tools/bench ./tools/bench
 COPY third_party/tao ./third_party/tao
 
-RUN cargo build --release --locked --no-default-features --bin aerotab-web
+RUN cargo build --release --locked -p aerotab-core --no-default-features --bin aerotab-web
 
 
 FROM debian:bookworm-slim AS runtime

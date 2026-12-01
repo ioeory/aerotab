@@ -217,7 +217,7 @@ async fn http_connect(
         if auth.username.contains(':') {
             return Err(error("HTTP proxy username cannot contain colon"));
         }
-        let raw = Zeroizing::new(format!("{}:{}", &*auth.username, &*auth.password));
+        let raw = Zeroizing::new(format!("{}:{}", *auth.username, *auth.password));
         let encoded =
             Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(raw.as_bytes()));
         request.push_str("Proxy-Authorization: Basic ");

@@ -25,7 +25,7 @@ pub struct PathQuery {
     pub path: String,
 }
 
-async fn get_sftp(state: &WebState, id: Uuid) -> Result<Arc<Sftp>, Response> {
+async fn get_sftp(state: &WebState, id: Uuid) -> Result<Arc<Sftp>, Box<Response>> {
     state
         .core
         .sftp_sessions
@@ -33,7 +33,7 @@ async fn get_sftp(state: &WebState, id: Uuid) -> Result<Arc<Sftp>, Response> {
         .await
         .get(&id)
         .cloned()
-        .ok_or_else(|| (StatusCode::NOT_FOUND, "sftp session not found").into_response())
+        .ok_or_else(|| Box::new((StatusCode::NOT_FOUND, "sftp session not found").into_response()))
 }
 
 pub async fn download_file(
@@ -43,7 +43,7 @@ pub async fn download_file(
 ) -> Response {
     let sftp = match get_sftp(&state, id).await {
         Ok(s) => s,
-        Err(resp) => return resp,
+        Err(resp) => return *resp,
     };
     let meta = match sftp.stat(&q.path).await {
         Ok(m) => m,
@@ -111,7 +111,7 @@ pub async fn upload_file(
 ) -> Response {
     let sftp = match get_sftp(&state, id).await {
         Ok(s) => s,
-        Err(resp) => return resp,
+        Err(resp) => return *resp,
     };
     if q.path.is_empty() || q.path.contains('\0') {
         return (StatusCode::BAD_REQUEST, "invalid destination path").into_response();
