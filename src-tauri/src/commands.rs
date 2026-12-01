@@ -338,6 +338,62 @@ fn internal(msg: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::InternalError, msg)
 }
 
+/// Write raw input bytes to an active session (`session.write` and `aerotab-web` WebSocket).
+pub async fn write_session_bytes(
+    state: &AppState,
+    session_id: Uuid,
+    bytes: &[u8],
+) -> Result<(), RpcError> {
+    let id = SessionId(session_id);
+    let chans = state.channels.lock().await;
+    let chan = chans.get(&id).ok_or_else(|| session_not_found(id))?;
+    chan.note_terminal_write(bytes);
+    match chan {
+        SessionChannel::Local(pty) => pty
+            .channel
+            .write(bytes)
+            .map_err(|e| internal(e.to_string())),
+        SessionChannel::Ssh(s) => {
+            let shell = s.shell.clone();
+            drop(chans);
+            shell
+                .write(bytes)
+                .await
+                .map_err(|e| internal(e.to_string()))
+        }
+        SessionChannel::Serial(s) => s.channel.write(bytes).map_err(|e| internal(e.to_string())),
+    }
+}
+
+/// Resize the terminal engine and its underlying PTY/SSH channel (`terminal.resize` and `aerotab-web` WebSocket).
+pub async fn resize_session(
+    state: &AppState,
+    session_id: Uuid,
+    cols: u16,
+    rows: u16,
+    cell_width: u16,
+    cell_height: u16,
+) -> Result<(), RpcError> {
+    let engine = require_term_engine(state, session_id)?;
+    engine.resize(cols, rows, cell_width, cell_height);
+    let id = SessionId(session_id);
+    let chans = state.channels.lock().await;
+    if let Some(chan) = chans.get(&id) {
+        match chan {
+            SessionChannel::Local(pty) => {
+                let _ = pty.channel.resize(PtySize { rows, cols });
+            }
+            SessionChannel::Ssh(s) => {
+                let shell = s.shell.clone();
+                drop(chans);
+                let _ = shell.resize(cols as u32, rows as u32).await;
+            }
+            SessionChannel::Serial(_) => {}
+        }
+    }
+    Ok(())
+}
+
 fn session_not_found(id: SessionId) -> RpcError {
     RpcError::new(
         ErrorCode::SessionNotFound,
@@ -554,25 +610,7 @@ pub fn register_all(dispatcher: &Dispatcher, state: Arc<AppState>) {
                 let bytes = BASE64
                     .decode(p.data.as_bytes())
                     .map_err(|e| invalid_params(format!("bad base64: {e}")))?;
-                let id = SessionId(p.id);
-                let chans = st.channels.lock().await;
-                let chan = chans.get(&id).ok_or_else(|| session_not_found(id))?;
-                chan.note_terminal_write(&bytes);
-                match chan {
-                    SessionChannel::Local(pty) => pty
-                        .channel
-                        .write(&bytes)
-                        .map_err(|e| internal(e.to_string()))?,
-                    SessionChannel::Ssh(s) => s
-                        .shell
-                        .write(&bytes)
-                        .await
-                        .map_err(|e| internal(e.to_string()))?,
-                    SessionChannel::Serial(s) => s
-                        .channel
-                        .write(&bytes)
-                        .map_err(|e| internal(e.to_string()))?,
-                }
+                write_session_bytes(&st, p.id, &bytes).await?;
                 Ok(Value::Null)
             }
         });
@@ -5278,24 +5316,7 @@ fn register_terminal_engine(dispatcher: &Dispatcher, state: Arc<AppState>) {
                 }
                 let p: P =
                     serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
-                let engine = require_term_engine(&st, p.id)?;
-                engine.resize(p.cols, p.rows, p.cell_width, p.cell_height);
-                let id = SessionId(p.id);
-                let chans = st.channels.lock().await;
-                if let Some(chan) = chans.get(&id) {
-                    match chan {
-                        SessionChannel::Local(pty) => {
-                            let _ = pty.channel.resize(PtySize {
-                                rows: p.rows,
-                                cols: p.cols,
-                            });
-                        }
-                        SessionChannel::Ssh(s) => {
-                            let _ = s.shell.resize(p.cols as u32, p.rows as u32).await;
-                        }
-                        SessionChannel::Serial(_) => {}
-                    }
-                }
+                resize_session(&st, p.id, p.cols, p.rows, p.cell_width, p.cell_height).await?;
                 Ok(Value::Null)
             }
         });

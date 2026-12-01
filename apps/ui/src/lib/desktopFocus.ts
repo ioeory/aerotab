@@ -3,7 +3,8 @@
  * child HWND. DOM element.focus() alone is not enough under native-gpu.
  */
 
-import { invokeTauri } from './tauriBridge';
+// @ts-ignore -- explicit extension supports Node strip-types regression tests.
+import { invokeTauri } from './tauriBridge.ts';
 
 export async function focusWebviewDesktop(): Promise<void> {
   const pending = invokeTauri<void>('desktop_focus_webview');

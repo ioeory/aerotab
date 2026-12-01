@@ -1,0 +1,46 @@
+services:
+  aerotab-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: aerotab-web:local
+    container_name: aerotab-web
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${AEROTAB_WEB_HOST_BIND:-127.0.0.1}:${AEROTAB_WEB_PORT:-7443}:7443"
+      # Optional: expose a fixed MCP listener port or SSH forwarded local port when enabled:
+      # - "127.0.0.1:7444:7444"
+    environment:
+      AEROTAB_WEB_BIND: "0.0.0.0:7443"
+      AEROTAB_DATA_DIR: "/data"
+      AEROTAB_WEB_UI_DIR: "/app/ui/dist"
+      AEROTAB_WEB_PASSWORD: "${AEROTAB_WEB_PASSWORD:-}"
+      AEROTAB_WEB_TLS_CERT: "${AEROTAB_WEB_TLS_CERT:-}"
+      AEROTAB_WEB_TLS_KEY: "${AEROTAB_WEB_TLS_KEY:-}"
+      AEROTAB_WEB_TLS_SAN: "${AEROTAB_WEB_TLS_SAN:-DNS:localhost,IP:127.0.0.1}"
+      AEROTAB_WEB_ALLOW_LOCAL_SHELL: "${AEROTAB_WEB_ALLOW_LOCAL_SHELL:-false}"
+      AEROTAB_WEB_ALLOW_SERIAL: "${AEROTAB_WEB_ALLOW_SERIAL:-false}"
+      AEROTAB_WEB_ALLOW_TUNNELS: "${AEROTAB_WEB_ALLOW_TUNNELS:-false}"
+      AEROTAB_WEB_ALLOW_MCP: "${AEROTAB_WEB_ALLOW_MCP:-true}"
+      RUST_LOG: "${RUST_LOG:-info}"
+    volumes:
+      - aerotab_web_data:/data
+      # To use CA-signed certificates, uncomment and set AEROTAB_WEB_TLS_CERT/KEY in .env:
+      # - ./certs:/certs:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    healthcheck:
+      test: ["CMD", "curl", "-ksf", "https://127.0.0.1:7443/api/auth/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  aerotab_web_data:

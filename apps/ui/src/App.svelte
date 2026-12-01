@@ -51,7 +51,13 @@
   import { isOverlayBlockingInput, shouldAutoFocusTerminal } from './lib/modalFocus';
   import { focusTrace, focusWebviewDesktop } from './lib/desktopFocus';
   import { listenNativeEvent } from './lib/nativePasteBridge';
-  import { invokeTauri, listenTauriEvent } from './lib/tauriBridge';
+  import {
+    getWebEventsStatus,
+    invokeTauri,
+    listenTauriEvent,
+    subscribeWebEventsStatus,
+    type WebEventsStatus,
+  } from './lib/tauriBridge';
   import { syncAerotabOverlayMarker } from './lib/overlayMarker';
   import { completeNativeFocusHandoff, expectNativeFocusHandoff } from './lib/nativeFocusHandoff';
   import { installPaneDragGlobalHandlers, subscribePanePointerDrop } from './lib/paneDrag';
@@ -102,11 +108,22 @@
     runProfileSidebarAction,
     type ProfileSidebarActionKey,
   } from './lib/profileSidebarShortcuts';
-  import { FolderOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, RefreshCw, X } from '@lucide/svelte';
+  import { FolderOpen, LogOut, PanelLeftClose, PanelLeftOpen, PanelRightOpen, RefreshCw, X } from '@lucide/svelte';
   import logoUrl from './assets/logo.png';
+  import WebAuthGate from './components/WebAuthGate.svelte';
+  import {
+    DEFAULT_DESKTOP_CAPABILITIES,
+    DEFAULT_WEB_CAPABILITIES,
+    fetchWebAuthStatus,
+    isDesktopRuntime,
+    logoutWeb,
+    setWebCapabilities,
+    WEB_AUTH_REQUIRED_EVENT,
+    type WebCapabilities,
+  } from './lib/webCapabilities';
 
   const rpc = instrumentRpcClient(selectClient());
-  const buildId = '0.3.8-terminal-scroll-ops';
+  const buildId = '0.3.9-web-terminal';
   type SettingsSectionId =
     | 'application'
     | 'appearance'
@@ -134,6 +151,16 @@
   let statusSeq = 0;
   let statusTimer: ReturnType<typeof setTimeout> | null = null;
   let coreVersion = $state<string | null>(null);
+  const isDesktop = isDesktopRuntime();
+  let webAuthChecked = $state(isDesktop);
+  let webAuthenticated = $state(isDesktop);
+  let webWsStatus = $state<WebEventsStatus>(getWebEventsStatus());
+  let webCapabilities = $state<WebCapabilities>(
+    isDesktop ? DEFAULT_DESKTOP_CAPABILITIES : DEFAULT_WEB_CAPABILITIES,
+  );
+  let appHydrated = false;
+  let authRequiredListener: (() => void) | null = null;
+  let mobileNavOpen = $state(false);
   let hostStats = $state<HostStats | null>(null);
   let hostStatsStatus = $state<'idle' | 'loading' | 'ok' | 'unavailable'>('idle');
   let hostStatsEnabled = $state(true);
@@ -826,7 +853,25 @@
   }
 
 
-  onMount(async () => {
+  function handleWebAuthenticated(caps: WebCapabilities) {
+    webCapabilities = caps;
+    setWebCapabilities(caps);
+    webAuthenticated = true;
+    webAuthChecked = true;
+    void hydrateApp();
+  }
+
+  async function handleWebLogout() {
+    try {
+      await logoutWeb();
+    } finally {
+      webAuthenticated = false;
+    }
+  }
+
+  async function hydrateApp() {
+    if (appHydrated) return;
+    appHydrated = true;
     await i18n.load(rpc);
     await profileVisualsStore.load(rpc);
     await loadSftpDockSettings();
@@ -919,7 +964,7 @@
           }
         } catch { /* nothing saved yet */ }
       }
-      if (wantAutoOpen && tabs.tabs.length === 0 && restored === 0) {
+      if (wantAutoOpen && webCapabilities.localShell && tabs.tabs.length === 0 && restored === 0) {
         void openLocal();
       }
     } catch {
@@ -956,6 +1001,24 @@
       setTimeout(() => document.removeEventListener(NATIVE_VIEW_OCCLUSION_EVENT, onOcclusion), 10 * 60_000);
       tryFocus();
     }
+  }
+
+  onMount(async () => {
+    if (!isDesktop) {
+      authRequiredListener = () => {
+        webAuthenticated = false;
+      };
+      window.addEventListener(WEB_AUTH_REQUIRED_EVENT, authRequiredListener);
+      const authStatus = await fetchWebAuthStatus().catch(
+        (): { authenticated: boolean; capabilities?: WebCapabilities } => ({ authenticated: false }),
+      );
+      webCapabilities = authStatus.capabilities ?? DEFAULT_WEB_CAPABILITIES;
+      setWebCapabilities(webCapabilities);
+      webAuthenticated = Boolean(authStatus.authenticated);
+      webAuthChecked = true;
+      if (!webAuthenticated) return;
+    }
+    await hydrateApp();
   });
 
   function setStatus(text: string, level: StatusLevel = 'info', autoHideMs = 0) {
@@ -1690,7 +1753,9 @@
   function buildActions(): Action[] {
     const sk = (id: string, fallback?: string) => hotkeyLabel(id) ?? fallback;
     const acts: Action[] = [
-      { id: 'new-tab', title: i18n.t('action.newLocalTab'), shortcut: sk('new-tab'), run: () => openLocal() },
+      ...(webCapabilities.localShell
+        ? [{ id: 'new-tab', title: i18n.t('action.newLocalTab'), shortcut: sk('new-tab'), run: () => openLocal() }]
+        : []),
       { id: 'split-right', title: i18n.t('action.splitRight'), shortcut: sk('split-right'), run: () => splitActive('row') },
       { id: 'split-left', title: i18n.t('action.splitLeft'), shortcut: sk('split-left'), run: () => splitActive('row', 'before') },
       { id: 'split-down', title: i18n.t('action.splitDown'), shortcut: sk('split-down'), run: () => splitActive('col') },
@@ -1714,14 +1779,26 @@
       { id: 'diagnostics-export', title: i18n.t('application.exportDiagnostics'), subtitle: i18n.t('application.diagnostics'), run: () => exportDiagnosticsFromPalette() },
       { id: 'toggle-sidebar', title: sidebarVisible ? i18n.t('action.hideSidebar') : i18n.t('action.showSidebar'), shortcut: sk('toggle-sidebar'), run: () => { void setSidebarVisible(!sidebarVisible); } },
       { id: 'new-profile', title: i18n.t('action.newSshProfile'), run: () => profileModal?.open() },
-      {
-        id: 'import-connections',
-        title: i18n.t('action.importConnections'),
-        subtitle: i18n.t('settings.nav.profiles'),
-        keywords: ['import', 'windterm', 'termius', 'putty', 'mobaxterm', 'xshell', 'securecrt', 'tabby', 'csv', 'ssh'],
-        run: () => { importWizardOpen = true; },
-      },
-      { id: 'new-serial', title: i18n.t('action.newSerialConnection'), run: () => serialModal?.open() },
+      ...(webCapabilities.localShell
+        ? [{
+            id: 'import-connections',
+            title: i18n.t('action.importConnections'),
+            subtitle: i18n.t('settings.nav.profiles'),
+            keywords: ['import', 'windterm', 'termius', 'putty', 'mobaxterm', 'xshell', 'securecrt', 'tabby', 'csv', 'ssh'],
+            run: () => { importWizardOpen = true; },
+          }]
+        : []),
+      ...(webCapabilities.serial
+        ? [{ id: 'new-serial', title: i18n.t('action.newSerialConnection'), run: () => serialModal?.open() }]
+        : []),
+      ...(!isDesktop
+        ? [{
+            id: 'web-logout',
+            title: i18n.t('web.palette.lock'),
+            keywords: ['logout', 'lock', 'web', 'auth'],
+            run: () => { void handleWebLogout(); },
+          }]
+        : []),
     ];
     for (const workspace of sessionWorkspaces) {
       acts.push({
@@ -1905,6 +1982,14 @@
     };
   });
 
+  onMount(() => {
+    if (isDesktop) return;
+    webWsStatus = getWebEventsStatus();
+    return subscribeWebEventsStatus((status) => {
+      webWsStatus = status;
+    });
+  });
+
   // MCP open_terminal only requests a visible connection. The backend must not
   // create a hidden session first: connectProfile owns session + tab creation.
   onMount(() => {
@@ -2033,6 +2118,11 @@
     })();
 
     kbdHandler = (e: KeyboardEvent) => {
+      if (mobileNavOpen && e.key === 'Escape') {
+        mobileNavOpen = false;
+        e.preventDefault();
+        return;
+      }
       if (isOverlayBlockingInput()) return;
       // Native HWND/GTK/NSView focus does not emit DOM focusin. Do not let
       // the previously focused sidebar keep profile-action guards enabled.
@@ -2116,6 +2206,10 @@
   });
   onDestroy(() => {
     if (kbdHandler) window.removeEventListener('keydown', kbdHandler, true);
+    if (authRequiredListener) {
+      window.removeEventListener(WEB_AUTH_REQUIRED_EVENT, authRequiredListener);
+      authRequiredListener = null;
+    }
     document.removeEventListener('aerotab:settings-changed', onAppSettingsChanged);
     document.removeEventListener(PROFILES_CHANGED, onProfilesChanged);
     clearHostStatsPoll();
@@ -2280,6 +2374,7 @@
 
 <div class="h-full w-full flex flex-row overflow-hidden app-shell">
   <PrimaryNav page={workspacePage} expanded={sidebarVisible} sessionCount={tabs.tabs.length}
+    mobileOpen={mobileNavOpen} onCloseMobile={() => { mobileNavOpen = false; }}
     onNavigate={navigateWorkspace} onToggle={() => { void setSidebarVisible(!sidebarVisible); }}
     onSettings={() => openSettings('application')} onAppearance={() => openSettings('appearance')} />
   <div class="resource-host" class:workspace-hidden={workspacePage !== 'hosts'} data-native-view-blocker={workspacePage === 'hosts' ? '' : undefined}>
@@ -2489,10 +2584,16 @@
     <footer class="px-3 py-1.5 border-t border-[var(--color-border-soft)] bg-[var(--color-panel)] flex items-center gap-3
                    text-[12px] text-[var(--color-fg-muted)]">
       <button type="button"
-              class="btn-ghost p-0.5"
-              title={sidebarVisible ? i18n.t('app.footer.hideSidebar') : i18n.t('app.footer.showSidebar')}
-              aria-label={sidebarVisible ? i18n.t('app.footer.hideSidebar') : i18n.t('app.footer.showSidebar')}
-              onclick={() => { void setSidebarVisible(!sidebarVisible); }}>
+              class="btn-ghost p-0.5 footer-nav-btn"
+              title={typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches ? i18n.t(mobileNavOpen ? 'web.mobile.closeNav' : 'web.mobile.openNav') : (sidebarVisible ? i18n.t('app.footer.hideSidebar') : i18n.t('app.footer.showSidebar'))}
+              aria-label={typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches ? i18n.t(mobileNavOpen ? 'web.mobile.closeNav' : 'web.mobile.openNav') : (sidebarVisible ? i18n.t('app.footer.hideSidebar') : i18n.t('app.footer.showSidebar'))}
+              onclick={() => {
+                if (typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches) {
+                  mobileNavOpen = !mobileNavOpen;
+                } else {
+                  void setSidebarVisible(!sidebarVisible);
+                }
+              }}>
         {#if sidebarVisible}<PanelLeftClose size={13} />{:else}<PanelLeftOpen size={13} />{/if}
       </button>
       <span class="truncate {statusState.level === 'error' ? 'text-[var(--color-danger)]' : ''}" title={statusState.text}>{statusState.text}</span>
@@ -2566,6 +2667,30 @@
         </span>
       {/if}
       <span class="ml-auto">{i18n.t('app.footer.sessions', { count: tabs.tabs.length, suffix: tabs.tabs.length === 1 ? '' : 's' })}</span>
+      {#if !isDesktop && webAuthenticated && webWsStatus !== 'idle'}
+        <span
+          class="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-border-soft)] bg-[var(--color-bg-soft)] px-2 py-0.5 text-[11px]"
+          title={webWsStatus === 'connected' ? i18n.t('web.footer.wsConnectedTitle') : i18n.t('web.footer.wsReconnectingTitle')}
+        >
+          <span
+            aria-hidden="true"
+            class="h-1.5 w-1.5 rounded-full {webWsStatus === 'connected' ? 'bg-[var(--color-success)]' : 'bg-[var(--color-warning)] animate-pulse'}"
+          ></span>
+          <span>{webWsStatus === 'connected' ? i18n.t('web.footer.wsConnected') : i18n.t('web.footer.wsReconnecting')}</span>
+        </span>
+      {/if}
+      {#if !isDesktop && webAuthenticated}
+        <button
+          type="button"
+          class="btn-ghost inline-flex items-center gap-1 min-h-[28px] px-2 py-0.5 text-[11px] web-lock-btn"
+          title={i18n.t('web.footer.lockTitle')}
+          aria-label={i18n.t('web.footer.lockTitle')}
+          onclick={() => { void handleWebLogout(); }}
+        >
+          <LogOut size={12} aria-hidden="true" />
+          <span>{i18n.t('web.footer.lock')}</span>
+        </button>
+      {/if}
       {#if coreVersion}<span>v{coreVersion}</span>{/if}
     </footer>
   </main>
@@ -2599,7 +2724,10 @@
   }}
 />
 <AppConfirmDialog />
-<McpBatchApproval {rpc} />
+{#if webAuthenticated && webCapabilities.mcp}<McpBatchApproval {rpc} />{/if}
+{#if !isDesktop && webAuthChecked && !webAuthenticated}
+  <WebAuthGate onAuthenticated={handleWebAuthenticated} />
+{/if}
 {#if settingsOpen}
   <SettingsLayout
     {rpc}
@@ -2665,4 +2793,7 @@
   .session-workspace{min-height:0}
   .session-auxiliary-toolbar{display:flex;justify-content:flex-end;gap:8px;padding:3px 12px;border-top:1px solid var(--color-border-soft)}
   .session-auxiliary-toolbar button[aria-pressed="true"]{color:var(--color-accent);background:var(--color-accent-soft)}
+  @media (pointer: coarse), (max-width: 640px) {
+    .footer-nav-btn, .web-lock-btn { min-height: 36px; min-width: 36px; padding-inline: 8px; }
+  }
 </style>

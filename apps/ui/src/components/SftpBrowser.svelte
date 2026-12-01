@@ -106,7 +106,7 @@
 
   let sessionId = $state<string | null>(null);
   let sudoMode = $state(initialSudoMode());
-  let cwd = $state(initialPath || '.');
+  let cwd = $state(untrack(() => initialPath) || '.');
   let entries = $state<SftpEntry[]>([]);
   let loading = $state(false);
   let listError = $state<string | null>(null);
@@ -166,8 +166,8 @@
   let connectSeq = 0;
   let destroyed = false;
   let browserLease: SftpLease | null = null;
-  const fileService = getFileTransferService(rpc);
-  transferTabBridge.configure(rpc);
+  const fileService = getFileTransferService(untrack(() => rpc));
+  $effect(() => { transferTabBridge.configure(rpc); });
   $effect(() => { onPathChange?.(cwd); });
   /** Last connect key we attempted; blocks auto-reconnect loops on failure. */
   let appliedConnectKey = '';
@@ -226,6 +226,7 @@
   async function initLocalPane() {
     // Dock browsers manage only their remote host; do not probe local directories.
     if (mode !== 'modal' || !showLocalPane) return;
+    if (typeof getTauriInvoke === 'function' && !getTauriInvoke()) return;
     if (defaultDownloadDir) {
       localCwd = defaultDownloadDir;
     } else {
@@ -991,6 +992,16 @@
       return;
     }
     if (e.kind !== 'File') return;
+    if (typeof window !== 'undefined' && typeof getTauriInvoke === 'function' && !getTauriInvoke()) {
+      const url = `/api/sftp/${encodeURIComponent(sessionId)}/download?path=${encodeURIComponent(joinPath(cwd, e.name))}`;
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = e.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return;
+    }
     let savePath = await pickSavePath(e.name);
     if (savePath === undefined && defaultDownloadDir) {
       const sep = defaultDownloadDir.includes('\\') ? '\\' : '/';

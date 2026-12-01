@@ -1,6 +1,7 @@
 /** Desktop session introspection (Wayland vs X11). */
 
-import { invokeTauri } from './tauriBridge';
+// @ts-ignore -- explicit extension supports Node strip-types regression tests.
+import { invokeTauri } from './tauriBridge.ts';
 
 export interface DesktopSessionInfo {
   platform: string;

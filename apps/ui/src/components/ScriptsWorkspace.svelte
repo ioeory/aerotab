@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import HostSelect from './HostSelect.svelte';
   import { profileChoices } from './HostChoiceList.svelte';
   import type { RpcClient } from '../lib/rpc';
@@ -20,9 +20,9 @@
   let tasks = $state<ScriptTask[]>([]);
   let deletePending = $state(false);
   let alive = true;
-  let polling = false;
+  let polling = $state(false);
   let timer: ReturnType<typeof setInterval> | undefined;
-  const runner = new ScriptRunner(rpc);
+  const runner = new ScriptRunner(untrack(() => rpc));
   const dirty = $derived(draft !== null && JSON.stringify(scriptPayload(draft)) !== saved);
   const hostChoices = $derived(profileChoices(profiles, true));
   function report(cause: unknown) { error = cause instanceof Error ? cause.message : String(cause); onError(error); }

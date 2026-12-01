@@ -837,8 +837,10 @@
       if (((backend === 'native-surface' && !committedWebview) || committedNative)) await mountSurface();
       if (disposed || surfaceError) return;
       if (backend === 'webview') {
-        await ctl.waitForInitialDraw();
-        if (disposed || surfaceError) return;
+        if (tauriInvoke()) {
+          await ctl.waitForInitialDraw();
+          if (disposed || surfaceError) return;
+        }
         onReady?.(ctl);
         if (visible && active && !occluded && !globalOccluded && shouldAutoFocusTerminal(surface)) ctl.focus();
       }
@@ -957,6 +959,7 @@
     <div
       class="term-scrollbar"
       role="scrollbar"
+      tabindex="-1"
       aria-controls={`native-term-${sessionId}`}
       aria-orientation="vertical"
       aria-valuemin={0}

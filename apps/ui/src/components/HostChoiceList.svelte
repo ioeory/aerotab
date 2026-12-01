@@ -154,7 +154,7 @@
 </script>
 <div class="choices" class:roomy>
   <input bind:this={searchEl} type="search" aria-label={i18n.t('hostPicker.search')} placeholder={i18n.t('hostPicker.search')} bind:value={query} disabled={disabled} onkeydown={handleSearchKey} />
-  <div class="host-list" bind:this={listEl} role="listbox" aria-label={i18n.t('hostPicker.search')} onkeydown={handleListKey}>
+  <div class="host-list" bind:this={listEl} role="listbox" tabindex="-1" aria-label={i18n.t('hostPicker.search')} onkeydown={handleListKey}>
     {#each groups as [key, group] (key)}
       {@const enabled = group.rows.filter(row => !row.disabled).map(row => row.id)}
       {@const allSelected = enabled.every(id => selected.includes(id))}
@@ -179,23 +179,32 @@
             onclick={() => { activeId = row.id; onPick?.(row.id); }}
           >{@render content()}</button>
         {:else}
-          <label
+          <div
             class="row"
             class:active={activeId === row.id}
             data-host-id={row.id}
             tabindex={disabled || row.disabled ? -1 : activeId === row.id ? 0 : -1}
             role="option"
             aria-selected={selected.includes(row.id)}
+            aria-disabled={disabled || row.disabled || undefined}
             onfocus={() => { activeId = row.id; }}
+            onclick={() => { if (!disabled && !row.disabled) { activeId = row.id; toggle([row.id]); } }}
+            onkeydown={(e) => {
+              if (!e.isComposing && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!disabled && !row.disabled) activateRow(row.id);
+              }
+            }}
           >
-            <input type="checkbox" tabindex="-1" checked={selected.includes(row.id)} disabled={disabled || row.disabled || (!selected.includes(row.id) && selected.length >= limit)} onchange={() => toggle([row.id])} />
+            <input type="checkbox" tabindex="-1" checked={selected.includes(row.id)} disabled={disabled || row.disabled || (!selected.includes(row.id) && selected.length >= limit)} onclick={(e) => e.stopPropagation()} onchange={() => toggle([row.id])} />
             {@render content()}
-          </label>
+          </div>
         {/if}
       {/each}
     {:else}<p>{i18n.t('common.noMatches')}</p>{/each}
   </div>
 </div>
 <style>
-  .choices{display:grid;gap:6px;min-width:0}.host-list{max-height:240px;overflow:auto;overscroll-behavior:contain}.roomy{height:100%;grid-template-rows:auto minmax(0,1fr)}.roomy .host-list{max-height:none}.group,.row{display:flex;align-items:center;gap:8px;padding:5px}.group{justify-content:space-between}.row span{min-width:0;overflow-wrap:anywhere}small{display:block;color:var(--color-fg-muted)}input[type=search],button{min-width:0;color:inherit;background:var(--color-panel);border:1px solid var(--color-border-soft);padding:5px;border-radius:4px}.pick{width:100%;text-align:start;border-color:transparent}.pick:hover,.pick[aria-pressed=true],.pick[aria-selected=true],.row.active{background:var(--color-panel-2)}.pick[aria-selected=true]{color:var(--color-accent)}button:disabled{opacity:.5}p{margin:4px 0;color:var(--color-fg-muted)}.row:focus-visible{outline:2px solid var(--color-accent);outline-offset:-2px}
+  .choices{display:grid;gap:6px;min-width:0}.host-list{max-height:240px;overflow:auto;overscroll-behavior:contain}.roomy{height:100%;grid-template-rows:auto minmax(0,1fr)}.roomy .host-list{max-height:none}.group,.row{display:flex;align-items:center;gap:8px;padding:5px}.group{justify-content:space-between}.row span{min-width:0;overflow-wrap:anywhere}small{display:block;color:var(--color-fg-muted)}input[type=search],button{min-width:0;color:inherit;background:var(--color-panel);border:1px solid var(--color-border-soft);padding:5px;border-radius:4px}.pick{width:100%;text-align:start;border-color:transparent}.pick:hover,.pick[aria-selected=true],.row.active{background:var(--color-panel-2)}.pick[aria-selected=true]{color:var(--color-accent)}button:disabled{opacity:.5}p{margin:4px 0;color:var(--color-fg-muted)}.row:focus-visible{outline:2px solid var(--color-accent);outline-offset:-2px}
 </style>

@@ -434,6 +434,7 @@
   :global(.workspace-menu) {
     padding: 5px;
     max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
     overflow-y: auto;
     border: 1px solid var(--color-border);
     border-radius: 9px;

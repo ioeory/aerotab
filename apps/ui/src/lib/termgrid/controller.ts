@@ -117,6 +117,12 @@ export class NativeTerminalController {
   private captureInFlight = false;
   private awaitingFullBase = false;
   private inputPaused = false;
+  private ws: WebSocket | null = null;
+  private wsReconnectTimer: number | null = null;
+  private wsReconnectBackoffMs = 500;
+  private lastSentVisible: boolean | null = null;
+  private lastHoverCell = '';
+  private hoverInFlight = false;
   private inputWrites = new Set<Promise<void>>();
   private pausedWrites: { data: string; resolve: () => void; reject: (error: unknown) => void }[] = [];
 
@@ -283,10 +289,20 @@ export class NativeTerminalController {
       this.pendingResize = null;
       if (next.key === this.completedGeometry) continue;
       try {
-        await this.rpc.call('terminal.resize', {
-          id: this.sessionId, cols: next.cols, rows: next.rows,
-          cellWidth: next.cellWidth, cellHeight: next.cellHeight,
-        });
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this.ws.send(JSON.stringify({
+            type: 'resize',
+            cols: next.cols,
+            rows: next.rows,
+            cellWidth: next.cellWidth,
+            cellHeight: next.cellHeight,
+          }));
+        } else {
+          await this.rpc.call('terminal.resize', {
+            id: this.sessionId, cols: next.cols, rows: next.rows,
+            cellWidth: next.cellWidth, cellHeight: next.cellHeight,
+          });
+        }
         this.completedGeometry = next.key;
       } catch (error) {
         // Do not acknowledge a failed size or spin on an unavailable session.
@@ -346,8 +362,10 @@ export class NativeTerminalController {
       scrollback: this.opts.scrollback ?? 10_000,
       transferDetect: this.opts.transferDetect ?? false,
     });
-    await this.connectFrames();
-    await this.rpc.call('terminal.snapshot', { id: this.sessionId });
+    const viaChannel = await this.connectFrames();
+    if (viaChannel) {
+      await this.rpc.call('terminal.snapshot', { id: this.sessionId });
+    }
     if (!this.opts.nativeSurface) {
       this.bindInput();
       this.webviewInputBound = true;
@@ -470,9 +488,22 @@ export class NativeTerminalController {
     this.fit();
   }
 
+  isScrolledUp(): boolean {
+    return (this.header?.displayOffset ?? 0) > 0;
+  }
+
+  sendWsBytes(bytes: Uint8Array): boolean {
+    if (this.disposed || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    this.ws.send(bytes);
+    return true;
+  }
+
   setVisible(visible: boolean) {
+    if (this.lastSentVisible === visible) return;
+    const wasHidden = this.lastSentVisible === false;
+    this.lastSentVisible = visible;
     void this.rpc.call('terminal.setVisible', { id: this.sessionId, visible });
-    if (visible) {
+    if (visible && (wasHidden || tauriInvoke())) {
       void this.rpc.call('terminal.snapshot', { id: this.sessionId });
       this.schedulePaint();
     }
@@ -613,6 +644,14 @@ export class NativeTerminalController {
     this.resizeObs = null;
     if (this.blinkTimer != null) window.clearInterval(this.blinkTimer);
     if (this.raf != null) cancelAnimationFrame(this.raf);
+    if (this.wsReconnectTimer != null) {
+      window.clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
+    }
+    if (this.ws) {
+      try { this.ws.close(); } catch { /* ignore */ }
+      this.ws = null;
+    }
     const canvas = this.opts.canvas;
     canvas.removeEventListener('keydown', this.boundKey as EventListener);
     canvas.removeEventListener('paste', this.boundPaste as EventListener);
@@ -675,7 +714,7 @@ export class NativeTerminalController {
     this.renderer.setFont(this.spec, this.metrics);
   }
 
-  private async connectFrames() {
+  private async connectFrames(): Promise<boolean> {
     const invoke = tauriInvoke();
     const channel = createFrameChannel((buf) => this.onFrame(buf));
     if (invoke && channel) {
@@ -683,11 +722,84 @@ export class NativeTerminalController {
         sessionId: this.sessionId,
         onFrame: channel,
       });
-      return;
+      return true;
     }
     if (this.opts.nativeSurface) throw new Error('native_surface_unavailable: Tauri frame Channel unavailable');
-    // Dev / HTTP fallback: poll snapshots are not available; warn once.
+    if (typeof window !== 'undefined' && typeof WebSocket !== 'undefined') {
+      await this.connectWebSocketFrames(true);
+      return false;
+    }
+    // Dev / headless fallback: neither Tauri Channel nor WebSocket available.
     console.warn('[termgrid] Tauri Channel unavailable — native frames will not stream');
+    return false;
+  }
+
+  private connectWebSocketFrames(waitOpen = false): Promise<void> {
+    if (this.disposed || this.wsReconnectTimer != null) return Promise.resolve();
+    if (this.ws && (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN)) {
+      return Promise.resolve();
+    }
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const url = `${proto}//${window.location.host}/ws/terminal/${encodeURIComponent(this.sessionId)}`;
+    const attachCols = this.cols;
+    const attachRows = this.rows;
+    const ws = new WebSocket(url);
+    ws.binaryType = 'arraybuffer';
+    this.ws = ws;
+    const ready = new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(openTimeout);
+        resolve();
+      };
+      const openTimeout = window.setTimeout(finish, 1500);
+      ws.addEventListener('open', () => {
+        if (this.ws !== ws || this.disposed) {
+          finish();
+          return;
+        }
+        this.wsReconnectBackoffMs = 500;
+        if (this.cols > 0 && this.rows > 0 && (this.cols !== attachCols || this.rows !== attachRows)) {
+          try {
+            ws.send(JSON.stringify({
+              type: 'resize',
+              cols: this.cols,
+              rows: this.rows,
+              cellWidth: Math.round(this.metrics.width),
+              cellHeight: Math.round(this.metrics.height),
+            }));
+          } catch { /* ignore */ }
+        }
+        finish();
+      });
+      ws.addEventListener('close', () => {
+        finish();
+        if (this.ws === ws) this.ws = null;
+        if (this.disposed || !this.alive) return;
+        const delay = this.wsReconnectBackoffMs;
+        this.wsReconnectBackoffMs = Math.min(5000, this.wsReconnectBackoffMs * 2);
+        this.wsReconnectTimer = window.setTimeout(() => {
+          this.wsReconnectTimer = null;
+          void this.connectWebSocketFrames(false);
+        }, delay);
+      });
+    });
+    ws.addEventListener('message', (ev) => {
+      if (this.ws !== ws || this.disposed) return;
+      if (ev.data instanceof ArrayBuffer) {
+        this.onFrame(ev.data);
+      } else if (ev.data instanceof Blob) {
+        void ev.data.arrayBuffer().then((buf) => {
+          if (!this.disposed) this.onFrame(buf);
+        });
+      }
+    });
+    ws.addEventListener('error', () => {
+      try { ws.close(); } catch { /* ignore */ }
+    });
+    return waitOpen ? ready : Promise.resolve();
   }
 
   private onFrame(buf: ArrayBuffer) {
@@ -1098,8 +1210,12 @@ export class NativeTerminalController {
     }
 
     // Hover: pointer over OSC-8 / detected URL.
+    const cellKey = `${col}:${line}`;
+    if (cellKey === this.lastHoverCell) return;
+    this.lastHoverCell = cellKey;
     if (this.hoverTimer != null) window.clearTimeout(this.hoverTimer);
-    this.hoverTimer = window.setTimeout(() => { void this.refreshHover(col, line); }, 40);
+    const delayMs = tauriInvoke() ? 40 : 150;
+    this.hoverTimer = window.setTimeout(() => { void this.refreshHover(col, line); }, delayMs);
   }
 
   private async onPtrUp(ev: PointerEvent) {
@@ -1150,7 +1266,17 @@ export class NativeTerminalController {
   }
 
   private async refreshHover(col: number, line: number) {
-    if (this.disposed || this.selecting || this.mouseDown) return;
+    if (this.disposed || this.selecting || this.mouseDown || this.hoverInFlight) return;
+    const idx = line * this.grid.cols + col;
+    const ch = this.grid.chars[idx] ?? 0x20;
+    if (ch === 0x20 || ch === 0) {
+      if (this.hoverUrl !== null) {
+        this.hoverUrl = null;
+        this.opts.canvas.style.cursor = '';
+      }
+      return;
+    }
+    this.hoverInFlight = true;
     try {
       const r = await this.rpc.call<{ url: string | null }>('terminal.hyperlinkAt', {
         id: this.sessionId,
@@ -1162,6 +1288,8 @@ export class NativeTerminalController {
     } catch {
       this.hoverUrl = null;
       this.opts.canvas.style.cursor = '';
+    } finally {
+      this.hoverInFlight = false;
     }
   }
 
@@ -1218,7 +1346,11 @@ export class NativeTerminalController {
   private writeOrderedInput(data: string): Promise<void> {
     const write = (async () => {
       if (this.opts.writeInput) await this.opts.writeInput(data);
-      else await this.rpc.call('session.write', { id: this.sessionId, data: b64encode(new TextEncoder().encode(data)) });
+      else if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'input', data }));
+      } else {
+        await this.rpc.call('session.write', { id: this.sessionId, data: b64encode(new TextEncoder().encode(data)) });
+      }
     })();
     this.inputWrites.add(write);
     void write.finally(() => this.inputWrites.delete(write)).catch(() => {});

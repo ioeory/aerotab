@@ -1154,6 +1154,38 @@ const en: Messages = {
   'transfer.cancelingStalled': 'Canceling stalled transfer before retry',
   'app.status.dismiss': 'Dismiss status',
   'settings.unsavedCloseConfirm': 'Discard unsaved settings changes?',
+  'web.auth.title': 'Unlock AeroTab Web',
+  'web.auth.subtitle': 'Sign in with your Web access password to manage SSH sessions and files.',
+  'web.auth.passwordLabel': 'Access password',
+  'web.auth.passwordPlaceholder': 'Enter access password',
+  'web.auth.showPassword': 'Show password',
+  'web.auth.hidePassword': 'Hide password',
+  'web.auth.showPasswordWarning': 'Warning: this will display your password on the screen.',
+  'web.auth.capsLockOn': 'Caps Lock is on',
+  'web.auth.submit': 'Unlock workspace',
+  'web.auth.submitting': 'Unlocking…',
+  'web.auth.failed': 'Authentication failed',
+  'web.auth.invalidPassword': 'Invalid password. Please check and try again.',
+  'web.auth.rateLimited': 'Too many attempts. Please wait before trying again.',
+  'web.auth.emptyPassword': 'Please enter your access password.',
+  'web.auth.networkError': 'Cannot reach the AeroTab Web server. Check your connection and retry.',
+  'web.auth.tlsSecure': 'TLS encrypted',
+  'web.auth.tlsLocal': 'Local loopback',
+  'web.auth.tlsInsecure': 'Unencrypted HTTP (use HTTPS outside localhost)',
+  'web.auth.cookieHint': 'Session is protected with HttpOnly cookie',
+  'web.footer.lock': 'Lock',
+  'web.footer.lockTitle': 'Sign out Web session',
+  'web.palette.lock': 'Lock / Sign out Web session',
+  'web.footer.wsConnected': 'Live',
+  'web.footer.wsConnectedTitle': 'WebSocket event stream connected',
+  'web.footer.wsReconnecting': 'Reconnecting…',
+  'web.footer.wsReconnectingTitle': 'Reconnecting WebSocket event stream',
+  'web.ssh.tunnelsDisabled': 'SSH port forwarding is disabled by default in Web mode. Enable it on the server with --allow-tunnels or AEROTAB_WEB_ALLOW_TUNNELS=true.',
+  'web.mcp.disabled': 'Built-in MCP server management is disabled on this Web server (--disable-mcp or AEROTAB_WEB_ALLOW_MCP=false).',
+  'web.mobile.openNav': 'Open navigation menu',
+  'web.mobile.closeNav': 'Close navigation menu',
+  'web.touchKeys.label': 'Terminal quick keys',
+  'web.touchKeys.ctrlActive': 'Ctrl modifier active',
 };
 
 const zhCN: Messages = {
@@ -2297,6 +2329,38 @@ const zhCN: Messages = {
   'transfer.cancelingStalled': '正在取消无进度传输，准备重试',
   'app.status.dismiss': '关闭状态提示',
   'settings.unsavedCloseConfirm': '放弃未保存的设置更改？',
+  'web.auth.title': '解锁 AeroTab Web',
+  'web.auth.subtitle': '请输入 Web 访问密码以管理 SSH 会话与文件。',
+  'web.auth.passwordLabel': '访问密码',
+  'web.auth.passwordPlaceholder': '输入访问密码',
+  'web.auth.showPassword': '显示密码',
+  'web.auth.hidePassword': '隐藏密码',
+  'web.auth.showPasswordWarning': '注意：这将在屏幕上明文显示密码。',
+  'web.auth.capsLockOn': '大写锁定已开启',
+  'web.auth.submit': '解锁工作区',
+  'web.auth.submitting': '正在解锁…',
+  'web.auth.failed': '验证失败',
+  'web.auth.invalidPassword': '密码错误，请检查后重试。',
+  'web.auth.rateLimited': '尝试次数过多，请稍后再试。',
+  'web.auth.emptyPassword': '请输入访问密码。',
+  'web.auth.networkError': '无法连接到 AeroTab Web 服务，请检查网络后重试。',
+  'web.auth.tlsSecure': 'TLS 加密连接',
+  'web.auth.tlsLocal': '本机回环连接',
+  'web.auth.tlsInsecure': '未加密 HTTP（非本机访问请启用 HTTPS）',
+  'web.auth.cookieHint': '会话由 HttpOnly Cookie 保护',
+  'web.footer.lock': '锁定',
+  'web.footer.lockTitle': '退出 Web 登录',
+  'web.palette.lock': '锁定 / 退出 Web 登录',
+  'web.footer.wsConnected': '已连接',
+  'web.footer.wsConnectedTitle': 'WebSocket 实时通道已连接',
+  'web.footer.wsReconnecting': '重连中…',
+  'web.footer.wsReconnectingTitle': '正在重连 WebSocket 实时通道',
+  'web.ssh.tunnelsDisabled': 'Web 模式默认关闭 SSH 端口转发，可在服务端启用 --allow-tunnels 或设置环境变量 AEROTAB_WEB_ALLOW_TUNNELS=true。',
+  'web.mcp.disabled': '当前 Web 服务端已通过 --disable-mcp 或 AEROTAB_WEB_ALLOW_MCP=false 禁用内置 MCP 服务。',
+  'web.mobile.openNav': '打开导航菜单',
+  'web.mobile.closeNav': '关闭导航菜单',
+  'web.touchKeys.label': '终端快捷按键',
+  'web.touchKeys.ctrlActive': 'Ctrl 修饰键已激活',
 };
 
 function namespaceMessages(prefix: string, values: Record<string, string>): Messages {
@@ -2323,6 +2387,12 @@ function coerceLocale(value: unknown): LocaleSetting {
 class I18nStore {
   locale = $state<LocaleSetting>('system');
   systemLocale = $state<ResolvedLocale>(detectSystemLocale());
+
+  constructor() {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = this.resolvedLocale;
+    }
+  }
 
   get resolvedLocale(): ResolvedLocale {
     return this.locale === 'system' ? this.systemLocale : this.locale;

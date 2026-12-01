@@ -1,6 +1,9 @@
 // JSON-RPC client. Picks Tauri invoke when available, falls back to HTTP /rpc.
 
-import { getTauriInvoke, invokeTauri } from './tauriBridge';
+interface TauriHostGlobal {
+  __TAURI__?: { core?: { invoke?: <T>(cmd: string, args?: unknown) => Promise<T> } };
+  __TAURI_INTERNALS__?: { invoke?: <T>(cmd: string, args?: unknown) => Promise<T> };
+}
 
 export interface RpcRequest {
   jsonrpc: '2.0';
@@ -27,10 +30,28 @@ class HttpRpcClient implements RpcClient {
     const req: RpcRequest = { jsonrpc: '2.0', id: this.nextId++, method, params };
     const resp = await fetch(this.url, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(req),
     });
     const desktopHint = 'Open AeroTab desktop or connect a JSON-RPC backend; Vite alone only provides UI preview.';
+    if (resp.status === 401) {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('aerotab:web-auth-required'));
+      }
+      throw new Error('Authentication required (HTTP 401)');
+    }
+    if (resp.status === 403) {
+      try {
+        const denied = (await resp.json()) as RpcResponse;
+        if (denied?.error?.message) {
+          throw new Error(denied.error.message);
+        }
+      } catch (e) {
+        if (e instanceof Error && e.message) throw e;
+      }
+      throw new Error('Operation not permitted in Web mode (HTTP 403)');
+    }
     if (!resp.ok) throw new Error(`RPC backend unavailable (HTTP ${resp.status}). ${desktopHint}`);
     const body = await resp.text();
     if (!body.trim()) throw new Error(`RPC backend returned an empty response. ${desktopHint}`);
@@ -66,8 +87,14 @@ class TauriRpcClient implements RpcClient {
   }
 }
 
+function resolveTauriInvoke(): (<T>(cmd: string, args?: Record<string, unknown>) => Promise<T>) | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as TauriHostGlobal;
+  return w.__TAURI__?.core?.invoke ?? w.__TAURI_INTERNALS__?.invoke ?? null;
+}
+
 export function selectClient(): RpcClient {
-  const invoke = getTauriInvoke();
+  const invoke = resolveTauriInvoke();
   if (invoke) {
     return new TauriRpcClient({ invoke: invoke as TauriGlobal['invoke'] });
   }
@@ -102,5 +129,7 @@ export function tauriInvoke<T>(
   cmd: string,
   args?: Record<string, unknown>,
 ): Promise<T> | null {
-  return invokeTauri<T>(cmd, args);
+  const invoke = resolveTauriInvoke();
+  if (!invoke) return null;
+  return invoke<T>(cmd, args);
 }

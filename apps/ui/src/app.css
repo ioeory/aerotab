@@ -69,6 +69,7 @@
 
 html, body, #root {
   height: 100%;
+  height: 100dvh;
   margin: 0;
   color: var(--color-fg);
   font-family: var(--font-sans);
@@ -189,11 +190,24 @@ body[data-translucent="true"] .xterm canvas {
   background-color: transparent !important;
 }
 
-/* Native scrollbars: thin, theme-aware */
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--color-scrollbar-thumb); border-radius: 8px; }
-::-webkit-scrollbar-thumb:hover { background: var(--color-scrollbar-hover); }
+/* Native scrollbars: standard properties with legacy WebKit fallback */
+:root {
+  --scrollbar-thumb: var(--color-scrollbar-thumb);
+  --scrollbar-track: transparent;
+}
+* {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
+}
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+  ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--color-scrollbar-hover); }
+}
 
 /* Dialogs (Svelte <dialog>) */
 dialog {
@@ -213,6 +227,7 @@ dialog.app-confirm-dialog--anchored {
   margin: 0;
   inset: auto;
   max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
   overflow: auto;
 }
 
@@ -706,4 +721,22 @@ dialog.app-confirm-dialog--anchored {
 .profile-icon-grid-btn:focus-visible {
   outline: none;
   box-shadow: var(--ring-focus);
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+@media (max-width: 640px) {
+  .app-shell {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
 }

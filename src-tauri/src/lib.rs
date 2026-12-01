@@ -42,6 +42,7 @@ pub mod sync;
 pub mod terminal;
 pub mod text_encoding;
 pub mod vault;
+pub mod web;
 
 pub use error::{CoreError, Result};
 

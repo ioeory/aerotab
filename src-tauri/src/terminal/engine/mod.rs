@@ -268,6 +268,8 @@ pub struct TerminalEngine {
     inner: StdMutex<Inner>,
     redraw: Notify,
     sink: StdMutex<Option<FrameSink>>,
+    extra_sinks: StdMutex<Vec<(u64, FrameSink)>>,
+    next_sink_id: std::sync::atomic::AtomicU64,
     pty_tx: mpsc::UnboundedSender<Vec<u8>>,
     pump: StdMutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -315,6 +317,8 @@ impl TerminalEngine {
             }),
             redraw: Notify::new(),
             sink: StdMutex::new(None),
+            extra_sinks: StdMutex::new(Vec::new()),
+            next_sink_id: std::sync::atomic::AtomicU64::new(0),
             pty_tx,
             pump: StdMutex::new(None),
         })
@@ -364,7 +368,27 @@ impl TerminalEngine {
     }
 
     pub fn has_sink(&self) -> bool {
-        self.sink.lock().unwrap().is_some()
+        self.sink.lock().unwrap().is_some() || !self.extra_sinks.lock().unwrap().is_empty()
+    }
+
+    /// Register an additional subscriber (used by `aerotab-web` WebSocket sessions)
+    /// and immediately send it a full snapshot frame without disturbing existing sinks.
+    pub fn add_sink(&self, sink: FrameSink) -> u64 {
+        let id = self
+            .next_sink_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        self.extra_sinks.lock().unwrap().push((id, sink.clone()));
+        let initial = self.native_snapshot_frame();
+        if !initial.is_empty() {
+            sink(initial);
+        }
+        id
+    }
+
+    /// Remove an additional subscriber previously returned by [`TerminalEngine::add_sink`].
+    pub fn remove_sink(&self, id: u64) {
+        self.extra_sinks.lock().unwrap().retain(|(k, _)| *k != id);
     }
 
     pub fn request_redraw(&self) {
@@ -530,9 +554,26 @@ impl TerminalEngine {
             Self::build_frame(&mut g)
         };
         if let Some(bytes) = frame {
-            let sink = self.sink.lock().unwrap().clone();
-            if let Some(sink) = sink {
-                sink(bytes);
+            let primary = self.sink.lock().unwrap().clone();
+            let mut extras: Vec<FrameSink> = self
+                .extra_sinks
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(_, s)| s.clone())
+                .collect();
+            if let Some(sink) = primary {
+                if extras.is_empty() {
+                    sink(bytes);
+                    return;
+                }
+                sink(bytes.clone());
+            }
+            if let Some(last) = extras.pop() {
+                for sink in extras {
+                    sink(bytes.clone());
+                }
+                last(bytes);
             }
         }
     }
@@ -1803,6 +1844,46 @@ mod tests {
             .expect("frame in time")
             .expect("frame");
         assert_eq!(decode(&f).header.kind, frame::KIND_FULL);
+        e.close();
+    }
+
+    #[tokio::test]
+    async fn multiple_sinks_receive_initial_and_diff_frames() {
+        let (pty_tx, _pty_rx) = mpsc::unbounded_channel();
+        let (out_tx, out_rx) = mpsc::channel(8);
+        let e = TerminalEngine::new(EngineConfig::default(), pty_tx);
+        e.start(SessionOutput::new(out_rx));
+
+        let (tx1, mut rx1) = mpsc::unbounded_channel();
+        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        let id1 = e.add_sink(Arc::new(move |b| {
+            let _ = tx1.send(b);
+        }));
+        let id2 = e.add_sink(Arc::new(move |b| {
+            let _ = tx2.send(b);
+        }));
+        assert!(e.has_sink());
+
+        let init1 = rx1.try_recv().expect("sink1 initial snapshot");
+        let init2 = rx2.try_recv().expect("sink2 initial snapshot");
+        assert_eq!(decode(&init1).header.kind, frame::KIND_FULL);
+        assert_eq!(decode(&init2).header.kind, frame::KIND_FULL);
+
+        out_tx.send(b"hello web\r\n".to_vec()).await.unwrap();
+        let f1 = tokio::time::timeout(Duration::from_secs(2), rx1.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let f2 = tokio::time::timeout(Duration::from_secs(2), rx2.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(f1, f2);
+
+        e.remove_sink(id1);
+        assert!(e.has_sink());
+        e.remove_sink(id2);
+        assert!(!e.has_sink());
         e.close();
     }
 }

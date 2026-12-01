@@ -5,8 +5,10 @@
   import { i18n } from '../../../lib/i18n.svelte';
   import { settingsCoord } from '../../../lib/settingsStore.svelte';
   import { defaultMcpConfig, validateMcpConfig, usableMcpUrl, mcpClientConfig, type McpStatus, type McpClient, type McpPermission } from '../../../lib/mcp';
+  import { getWebCapabilities } from '../../../lib/webCapabilities';
 
   let { rpc, onError }: { rpc: RpcClient; onError: (message: string) => void } = $props();
+  const mcpEnabledInWeb = getWebCapabilities().mcp;
   let config = $state(defaultMcpConfig());
   let roots = $state('');
   let status = $state<McpStatus>({ running: false, url: null, error: null, tokenConfigured: false });
@@ -24,6 +26,10 @@
   async function refresh() { status = await rpc.call<McpStatus>('mcp.status'); }
 
   async function load() {
+    if (!mcpEnabledInWeb) {
+      loaded = true;
+      return;
+    }
     busy = true;
     try {
       const result = await rpc.call<{ value: unknown }>('settings.get', { key: 'mcp' });
@@ -101,6 +107,11 @@
 
 <div class="settings-section">
   <h2 class="flex items-center gap-2"><Plug size={16} />{i18n.t('settings.nav.mcp')}</h2>
+  {#if !mcpEnabledInWeb}
+    <p class="hint">
+      {i18n.t('web.mcp.disabled')}
+    </p>
+  {:else}
   <p class="hint">{i18n.t('mcp.intro')}</p>
   <h3 class="section-h">{i18n.t('mcp.discovery')}</h3>
   <p class="hint">{i18n.t('mcp.discoveryHint')}</p>
@@ -151,6 +162,7 @@
   </div>
   <p class="hint">{i18n.t('mcp.stdioHint')}</p>
   <p class="hint" role="status" aria-live="polite">{message}</p>
+  {/if}
 </div>
 
 <style>

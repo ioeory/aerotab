@@ -10,7 +10,7 @@
   let profiles = $state<StoredProfile[]>([]);
   let workspace: FilesWorkspace;
   let initialized = false;
-  transferTabBridge.configure(rpc);
+  $effect(() => { transferTabBridge.configure(rpc); });
   onMount(() => { void rpc.call<StoredProfile[]>('profile.list').then(rows => { profiles = rows; }).catch(e => onError(String(e))); });
   $effect(() => {
     if (!workspace || initialized || !profiles.length) return;

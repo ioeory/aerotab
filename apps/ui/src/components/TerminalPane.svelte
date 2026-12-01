@@ -116,6 +116,7 @@
   import { preparePasteText } from '../lib/nativePasteBridge';
   import { sessionEndedGate } from '../lib/sessionEndedGate.svelte';
   import { terminalUi, type TerminalFrontendKind } from '../lib/terminalUi.svelte';
+  import { isDesktopRuntime } from '../lib/webCapabilities';
 
   interface Props {
     rpc: RpcClient;
@@ -166,7 +167,7 @@
     onAiTroubleshoot,
   }: Props = $props();
 
-  let host: HTMLDivElement | null = null;
+  let host = $state<HTMLDivElement | null>(null);
   let nativeHost: HTMLDivElement | null = $state(null);
   let term: Terminal | null = null;
   let fit: FitAddon | null = null;
@@ -207,6 +208,24 @@
   let documentHidden = $state(false);
   const encoder = new TextEncoder();
   const decoder = new TextDecoder('utf-8');
+  const isDesktop = isDesktopRuntime();
+  const touchQuickKeys: Array<{ label: string; seq: string; aria?: string }> = [
+    { label: 'Esc', seq: '\x1b' },
+    { label: 'Tab', seq: '\t' },
+    { label: 'Ctrl+C', seq: '\x03' },
+    { label: 'Ctrl+D', seq: '\x04' },
+    { label: 'Ctrl+Z', seq: '\x1a' },
+    { label: 'Ctrl+L', seq: '\x0c' },
+    { label: '←', seq: '\x1b[D', aria: 'Left' },
+    { label: '↓', seq: '\x1b[B', aria: 'Down' },
+    { label: '↑', seq: '\x1b[A', aria: 'Up' },
+    { label: '→', seq: '\x1b[C', aria: 'Right' },
+  ];
+
+  function sendTouchKey(seq: string) {
+    if (exited || !active) return;
+    void sendSessionInput(seq, () => !destroyed && !exited);
+  }
 
   // Search overlay state.
   let searchOpen = $state(false);
@@ -223,13 +242,13 @@
   let sessionFontDelta = $state(0);
 
   // Behavior toggles loaded from settings.
-  let copyOnSelect = false;
+  let copyOnSelect = $state(false);
   let rmbPaste = false;
   let rightClickAction: 'menu' | 'paste' | 'select-word' = 'menu';
   let middleClickPaste = false;
   // Terminal-section behaviour toggles (M3).
   let bellMode: 'off' | 'visual' | 'audible' = 'off';
-  let linkModifier: 'none' | 'ctrl' | 'alt' | 'meta' = 'none';
+  let linkModifier = $state<'none' | 'ctrl' | 'alt' | 'meta'>('none');
   let copyWithFormatting = false;
   let bracketedPaste = true;
   let pasteMultilineWarn = true;
@@ -715,11 +734,14 @@
   }
 
   async function sendSessionBytes(bytes: Uint8Array): Promise<void> {
-    const data = b64encode(bytes);
     const targets =
       broadcastEnabled && broadcastTargetIds.length > 1
         ? broadcastTargetIds
         : [session.id];
+    if (targets.length === 1 && useNative && typeof nativeCtl !== 'undefined' && nativeCtl?.sendWsBytes(bytes)) {
+      return;
+    }
+    const data = b64encode(bytes);
     if (targets.length > 1) {
       await rpc.call('session.writeMany', { ids: targets, data });
     } else {
@@ -751,7 +773,8 @@
       // Keyboard/paste (including Ctrl+C) must reveal the live cursor after
       // browsing scrollback when scroll-on-input is enabled; mouse reports keep
       // the viewport so selection/apps that use mouse mode stay put.
-      if (useNative && scrollOnInput && !isMouseReportInput(input)) {
+      const needsScrollBottom = typeof nativeCtl === 'undefined' || !nativeCtl || nativeCtl.isScrolledUp();
+      if (useNative && scrollOnInput && !isMouseReportInput(input) && needsScrollBottom) {
         await rpc.call('terminal.scroll', { id: session.id, cmd: 'bottom' });
       }
       if (input.includes('\x03')) {
@@ -2110,18 +2133,38 @@
     {/key}
   </div>
 {:else}
+    <div
+      bind:this={host}
+      role="application"
+      data-aerotab-context-menu=""
+      class="terminal-surface terminal-host h-full w-full min-h-0 min-w-0 relative overflow-hidden
+             {active ? '' : 'opacity-[0.92]'}"
+      oncontextmenu={onContextMenu}
+      onpointerdown={() => { if (!active) onActivate?.(); }}
+      onpointerup={onPointerUp}
+      ondragover={onTransferDragOver}
+      ondrop={onTransferDrop}
+    ></div>
+{/if}
+
+{#if !isDesktop && active && !exited}
   <div
-    bind:this={host}
-    role="application"
-    data-aerotab-context-menu=""
-    class="terminal-surface terminal-host h-full w-full min-h-0 min-w-0 relative overflow-hidden
-           {active ? '' : 'opacity-[0.92]'}"
-    oncontextmenu={onContextMenu}
-    onpointerdown={() => { if (!active) onActivate?.(); }}
-    onpointerup={onPointerUp}
-    ondragover={onTransferDragOver}
-    ondrop={onTransferDrop}
-  ></div>
+    class="terminal-touch-keys"
+    role="toolbar"
+    aria-label={i18n.t('web.touchKeys.label')}
+  >
+    {#each touchQuickKeys as item (item.label)}
+      <button
+        type="button"
+        class="terminal-touch-key"
+        aria-label={item.aria ?? item.label}
+        onpointerdown={(e) => e.preventDefault()}
+        onclick={() => sendTouchKey(item.seq)}
+      >
+        {item.label}
+      </button>
+    {/each}
+  </div>
 {/if}
 
 {#if exited}
@@ -2370,4 +2413,49 @@
   .menu-item--shortcut { display: flex; align-items: center; gap: 10px; }
   .menu-item--shortcut > span { flex: 1; }
   .menu-item--shortcut > .kbd { margin-left: auto; }
+  .terminal-touch-keys {
+    display: none;
+  }
+  @media (pointer: coarse), (max-width: 640px) {
+    .terminal-touch-keys {
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      bottom: calc(8px + env(safe-area-inset-bottom));
+      z-index: 18;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      padding: 4px 6px;
+      border-radius: 8px;
+      border: 1px solid var(--color-border);
+      background: color-mix(in srgb, var(--color-panel) 92%, transparent);
+      backdrop-filter: blur(6px);
+      box-shadow: var(--shadow-panel);
+    }
+    .terminal-touch-key {
+      flex: 0 0 auto;
+      min-width: 40px;
+      min-height: 36px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--color-border-soft);
+      background: var(--color-panel-2);
+      color: var(--color-fg);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .terminal-touch-key:active {
+      background: var(--color-accent-soft);
+      color: var(--color-accent);
+      border-color: var(--color-accent);
+    }
+    .terminal-touch-key:focus-visible {
+      outline: 2px solid var(--color-focus-ring);
+      outline-offset: -2px;
+    }
+  }
 </style>

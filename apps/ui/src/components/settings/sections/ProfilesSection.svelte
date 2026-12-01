@@ -259,13 +259,13 @@
     }
   }
 
-  const bulkOpenDeps = {
+  const bulkOpenDeps = $derived({
     rpc,
     onError,
     onSummary: async (message: string) => {
       await appConfirm(message, { confirmLabel: i18n.t('common.ok') });
     },
-  };
+  });
 
   function bulkOpenConfirmMany(
     count: number,

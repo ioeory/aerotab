@@ -5,13 +5,14 @@
 <h1 align="center">AeroTab</h1>
 
 <p align="center">
-  Cross-platform SSH, serial, and terminal client — Rust + Tauri 2 + Svelte 5.
+  Cross-platform desktop & self-hosted Web SSH, serial, and terminal client — Rust + Tauri 2 + Svelte 5.
 </p>
 
-**AeroTab** is an independent desktop terminal. It is **not** the official [Tabby](https://github.com/Eugeny/tabby) application; it is a native rewrite focused on fast startup, low memory use, and self-hosted config sync.
+**AeroTab** is an independent desktop and self-hosted Web terminal. It is **not** the official [Tabby](https://github.com/Eugeny/tabby) application; it is a native rewrite focused on fast startup, low memory use, and self-hosted config sync.
 
 ## Features
 
+- **Web Terminal (`aerotab-web`)** — headless Rust + Axum server serving the same Svelte UI over HTTPS/WSS with Argon2id + HttpOnly cookie auth, binary WebSocket terminal streaming, browser SFTP upload/download, AI assistant, built-in MCP management, mobile drawer navigation, and touch quick-key bar
 - **SSH & serial** — profiles, jump chains, agent / key / password / **Vault** auth, known_hosts
 - **Pane layout** — splits, drag-reorder, maximize, session workspaces
 - **SFTP** — dual-pane local/remote browser, drag-and-drop, pause/resume transfers
@@ -27,23 +28,6 @@
 - **X11 forwarding** — per-session (Unix), enabled in Settings → SSH
 - **Host stats** — CPU/memory/disk in the status area (separate exec channel)
 - **Connection import** — Settings → Profiles → **Import connections…** (or command palette). Sources: WindTerm, Termius, OpenSSH config, CSV, PuTTY `.reg`, MobaXterm, Xshell, SecureCRT, Tabby/AeroTab export. Preview step supports **search**, grouped folders (expand/collapse), select all/invert, **batch auth** (username, password, key, agent, Vault — applied on import), match auth from existing profiles, and **overwrite** confirmation for duplicates.
-
-## What's new in v0.3.3
-
-- **Profile picker splits** — right-click an SSH profile (or use the keyboard context menu) to open it to the right or below the active pane in the current terminal tab. Connections use backend-resolved profile settings; if the target pane disappears while connecting, the unattached session is closed.
-- **Focused SFTP dock** — docked file browsers show only the remote host and skip local-directory initialization; the modal browser retains its local / remote dual-pane layout.
-- **Netcatty-style system details** — CPU, memory, root-disk capacity, and network metric cards with recent sampled trends, per-core usage, grouped mount capacity, interface counters, and disk I/O. Network overview excludes loopback and common virtual / duplicate interfaces; it shows sampled throughput, not bandwidth utilization. Sampling uses a separate SSH exec channel and monotonic intervals; failures, pauses, reboots, and endpoint changes break trend / counter continuity instead of inventing rates. Missing values stay unavailable, and failures retain the last good sample. Process memory rankings are not implemented.
-- **Validation boundary** — automated helper / static-layout tests and successful builds do not establish real Windows WebView2 behavior; the target Windows environment still needs manual verification.
-
-## What's new in v0.3.2
-
-- **Profile drawer scaling isolation** — render the profile editor outside the scaled application shell so its header, scrollable form, and Cancel / Save footer stay within the viewport across UI scale settings.
-- **Older WebView2 viewport fallback** — provide a `vh` fallback when dynamic viewport units are unavailable. Layout checks were performed in embedded Chromium at 800×480, device scale 1.5, and UI scales 0.6 / 1 / 1.25 / 1.4; the target Windows 10 WebView2 environment has not yet been manually verified.
-
-## What's new in v0.3.1
-
-- **Persistent SSH group defaults** — share username, port, authentication, proxy, and jump-chain settings across nested groups. Hosts opt in per field; explicit host settings override group defaults, and legacy profiles keep their existing settings. Group authentication uses SSH agent, Vault references, or key paths without plaintext passphrases.
-- **Profile editor layout fix** — compact typography and spacing, a separately scrollable form, and fixed header / Cancel / Save actions keep lower fields accessible in smaller windows.
 
 ## Quick start
 
@@ -70,9 +54,55 @@ cargo fmt --all
 cargo fmt --all -- --check
 cargo check --features desktop
 cargo clippy --workspace --all-targets --features desktop -- -D warnings
+cargo clippy --no-default-features --bin aerotab-web -- -D warnings
 cargo test --lib --features desktop -- --test-threads=1
 cd apps/ui && npm run check && npm run build
 ```
+
+## Web Terminal (Docker / Self-Hosted)
+
+`aerotab-web` shares the same Rust core (`aerotab-core`) and Svelte 5 frontend (`apps/ui`) without requiring Tauri or desktop GUI libraries.
+
+### Docker Compose (recommended)
+
+```bash
+cp .env.example .env
+# Edit .env and set a strong AEROTAB_WEB_PASSWORD
+docker compose up -d --build
+```
+
+Open `https://127.0.0.1:7443` (bound to `127.0.0.1` by default; auto-generates a self-signed TLS certificate in `/data/tls/` unless `AEROTAB_WEB_TLS_CERT` and `AEROTAB_WEB_TLS_KEY` are mounted).
+
+### Prebuilt container image (GHCR)
+
+Release tags (`vX.Y.Z`) automatically build and publish multi-arch (`linux/amd64`, `linux/arm64`) images to GitHub Container Registry:
+
+```bash
+docker pull ghcr.io/<owner>/<repo>-web:latest
+# Or pin a specific release tag:
+docker pull ghcr.io/<owner>/<repo>-web:0.3.9
+```
+
+### Run from source
+
+```bash
+cd apps/ui && npm install && npm run build
+cd ..
+cargo run --no-default-features --bin aerotab-web -- \
+  --bind 127.0.0.1:7443 \
+  --ui-dir apps/ui/dist \
+  --password 'replace-with-strong-password'
+```
+
+### Security & capability flags
+
+- **Authentication & secrets**: Argon2id password verification, `HttpOnly; SameSite=Strict` session cookies (`Secure` on HTTPS), strict CSP headers, and an encrypted `0600` secret store (`secrets.enc`, ChaCha20-Poly1305) replacing the OS desktop keyring.
+- **TLS**: Non-loopback binds (`--allow-remote-bind`) require `--tls-cert` and `--tls-key`.
+- **Fail-closed RPC capabilities** (all host-privileged features default to off except MCP):
+  - `AEROTAB_WEB_ALLOW_LOCAL_SHELL=true` (`--allow-local-shell`) — enable local host shell & host profile import
+  - `AEROTAB_WEB_ALLOW_TUNNELS=true` (`--allow-tunnels`) — enable SSH port forwarding / SOCKS tunnels
+  - `AEROTAB_WEB_ALLOW_SERIAL=true` (`--allow-serial`) — enable host serial ports
+  - `AEROTAB_WEB_ALLOW_MCP=false` (`--disable-mcp`) — disable built-in MCP server management (enabled by default)
 
 ### Windows installer (WSL cross-compile)
 
@@ -146,7 +176,7 @@ Bump version in this order, then rebuild installers:
 
 For **0.3.0**, keep workspace entries in `Cargo.lock`, frontend package-lock metadata, and the footer `buildId` in `App.svelte` aligned as well. Run the formatting, lint, test, frontend, and isolated Windows smoke preflight in the release playbook; report Sandbox unavailability as a blocker rather than bypassing isolation.
 
-Tag releases `vX.Y.Z`. GitHub Actions attaches **deb** (amd64 + arm64), **Arch `.pkg.tar.zst`** (x86_64 + aarch64), **Windows NSIS**, and **macOS DMG** to each release. Full signing and feed steps: [docs/release.md](docs/release.md).
+Tag releases `vX.Y.Z`. GitHub Actions attaches **deb** (amd64 + arm64), **Arch `.pkg.tar.zst`** (x86_64 + aarch64), **Windows NSIS**, and **macOS DMG** to each release, and builds/publishes multi-arch (`linux/amd64`, `linux/arm64`) **Web Terminal Docker images** to GHCR (`ghcr.io/<owner>/<repo>-web`). Full signing and feed steps: [docs/release.md](docs/release.md).
 
 ## Upgrading from Tabby v2 / older AeroTab
 
@@ -158,11 +188,16 @@ AeroTab **0.2.0+** uses application id **`com.aerotab`**. On first launch, if th
 ## Project layout
 
 ```
-apps/ui/              Svelte 5 frontend (Tauri webview)
+apps/ui/              Svelte 5 frontend (Tauri webview + Web Terminal)
   src/lib/syncConfig.ts          Sync bootstrap & engine configure helpers
   src/lib/applyStoredSettings.ts  Re-apply theme/hotkeys after sync
-src-tauri/            Rust core + Tauri host (aerotab-core)
+src-tauri/            Rust core + Tauri host + Web server (aerotab-core)
+  src/bin/aerotab-web.rs         Headless Web Terminal server binary
+  src/web/                       Axum router, auth, WS streams, SFTP HTTP, RPC policy
   src/sync/bridge.rs             Export/import local stores ↔ sync engine
+Dockerfile            Multi-stage non-root Web Terminal container build
+docker-compose.yml    Hardened local/self-hosted Web Terminal Compose stack
+docker/entrypoint.sh  Auto-TLS & capability startup wrapper
 docs/                 Architecture, sync protocol, release
 tools/                Windows build, icons, smoke install
 ```

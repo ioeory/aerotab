@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import type { RpcClient } from '../lib/rpc';
   import { tauriInvoke } from '../lib/rpc';
   import type { StoredProfile, LocalEntry } from '../lib/types';
@@ -12,7 +12,7 @@
   import EndpointSelector from './EndpointSelector.svelte';
   interface Props { rpc: RpcClient; profiles: StoredProfile[]; tabs: FileTab[]; activeId: string; label: string; onAdd: () => void; onActivate: (id: string) => void; onClose: (id: string) => void; onChange: () => void; onError: (message: string) => void }
   let { rpc, profiles, tabs, activeId, label, onAdd, onActivate, onClose, onChange, onError }: Props = $props();
-  const service = getFileTransferService(rpc);
+  const service = getFileTransferService(untrack(() => rpc));
   let localData = $state<Record<string, { entries: LocalEntry[]; loading: boolean; error: string | null }>>({});
   const sequences = new Map<string, number>();
   async function navigate(tab: FileTab, path: string) {

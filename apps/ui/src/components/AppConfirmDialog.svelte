@@ -4,9 +4,9 @@
   import { i18n } from '../lib/i18n.svelte';
   import { portal } from '../lib/portal';
 
-  let dialog: HTMLDialogElement | null = null;
-  let promptInput: HTMLInputElement | null = null;
-  let promptTextarea: HTMLTextAreaElement | null = null;
+  let dialog = $state<HTMLDialogElement | null>(null);
+  let promptInput = $state<HTMLInputElement | null>(null);
+  let promptTextarea = $state<HTMLTextAreaElement | null>(null);
 
   const pending = $derived(confirmUi.pending);
   const isPrompt = $derived(pending?.kind === 'prompt');
@@ -107,7 +107,7 @@
   <div use:portal class="contents">
     <dialog
       bind:this={dialog}
-      class="app-confirm-dialog {pending?.position ? 'app-confirm-dialog--anchored' : ''} w-[min(520px,calc(100vw-32px))] min-w-0 max-h-[calc(100vh-32px)] overflow-y-auto"
+      class="app-confirm-dialog {pending?.position ? 'app-confirm-dialog--anchored' : ''} w-[min(520px,calc(100vw-32px))] min-w-0 max-h-[calc(100dvh-32px)] overflow-y-auto"
       style={dialogStyle()}
       onclose={onDialogClose}
       onkeydown={onKeydown}

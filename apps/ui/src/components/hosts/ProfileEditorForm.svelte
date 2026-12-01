@@ -200,10 +200,10 @@
       <fieldset class="fields" disabled={inherited('auth')}>
         <label for="pm-auth">{i18n.t('profileModal.authMethod')}</label>
         <select id="pm-auth" class="input" bind:value={draft.auth.kind}><option value="password">{i18n.t('profileModal.password')}</option><option value="key">{i18n.t('profileModal.publicKey')}</option><option value="vault">{i18n.t('profileModal.vault')}</option><option value="agent">{i18n.t('ssh.agent')}</option></select>
-        {#if draft.auth.kind === 'password'}<label for="pm-pw">{i18n.t('profileModal.passwordStoredLocally')}</label><input id="pm-pw" class="input" type="password" bind:value={draft.auth.password} />
+        {#if draft.auth.kind === 'password'}<label for="pm-pw">{i18n.t('profileModal.passwordStoredLocally')}</label><input id="pm-pw" class="input" type="password" autocomplete="new-password" bind:value={draft.auth.password} />
         {:else if draft.auth.kind === 'key'}
           <label for="pm-keypath">{i18n.t('profileModal.privateKeyPath')}</label><div class="path-field"><input id="pm-keypath" class="input" bind:value={draft.auth.keyPath} placeholder="~/.ssh/id_ed25519" /><button type="button" class="btn-secondary" onclick={() => { void choosePath(false); }}><FolderOpen size={16} />{i18n.t('profileModal.browsePrivateKey')}</button></div>
-          <label for="pm-keypass">{i18n.t('profileModal.keyPassphrase')}</label><input id="pm-keypass" class="input" type="password" bind:value={draft.auth.keyPassphrase} />
+          <label for="pm-keypass">{i18n.t('profileModal.keyPassphrase')}</label><input id="pm-keypass" class="input" type="password" autocomplete="new-password" bind:value={draft.auth.keyPassphrase} />
         {:else if draft.auth.kind === 'vault'}
           {#if !vaultUnlocked}<div><p>{i18n.t('profileModal.vaultLockedHint')}</p>{#if onOpenVault}<button type="button" class="btn-secondary" onclick={onOpenVault}>{i18n.t('profileModal.vaultUnlock')}</button>{/if}</div>
           {:else}

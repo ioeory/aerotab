@@ -1,6 +1,7 @@
 /** Show the Tauri main window after the first UI frame (startup is `visible: false`). */
 
-import { invokeTauri } from './tauriBridge';
+// @ts-ignore -- explicit extension supports Node strip-types regression tests.
+import { invokeTauri } from './tauriBridge.ts';
 
 type TauriWindow = { show: () => Promise<void> };
 

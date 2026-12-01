@@ -14,6 +14,10 @@ name = "aerotab"
 path = "src/main.rs"
 
 [[bin]]
+name = "aerotab-web"
+path = "src/bin/aerotab-web.rs"
+
+[[bin]]
 name = "aerotab-app"
 path = "src/bin/aerotab-app.rs"
 required-features = ["desktop"]
@@ -56,7 +60,7 @@ encoding_rs = "0.8"
 
 # Official MCP SDK, Streamable HTTP and authenticated TLS listener.
 rmcp = { version = "=0.8.5", features = ["base64", "macros", "server", "client", "transport-io", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 axum-server = { version = "0.7", default-features = false, features = ["tls-rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 subtle = "2"

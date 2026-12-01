@@ -162,16 +162,12 @@
               {#if task.routeLabel}
                 <div class="mt-0.5 truncate text-[12px] font-mono text-[var(--color-fg-muted)]" title={task.routeLabel}>{task.routeLabel}</div>
               {/if}
-              <div
-                class="mt-1 h-1 rounded bg-[var(--color-panel-2)] overflow-hidden"
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={task.percent}
+              <progress
+                class="queue-progress mt-1"
+                value={task.percent}
+                max={100}
                 aria-label={task.name}
-              >
-                <div class="h-full bg-[var(--color-accent)] transition-[width] duration-150" style="width: {task.percent}%"></div>
-              </div>
+              ></progress>
               <div class="queue-task-summary mt-1 text-[var(--color-fg-muted)]" title={task.summary}>{task.summary}</div>
             </div>
             {#if isActive && (task.status === 'queued' || task.status === 'running' || task.status === 'paused')}
@@ -206,12 +202,39 @@
   .queue-task-name { font-size: var(--text-ui, 16px); font-weight: 500; }
   .queue-task-summary { font-size: var(--text-compact, 14px); overflow-wrap: anywhere; }
   .queue-task[data-status='error'] .queue-task-summary { color: var(--color-danger); }
-  .queue-task[data-status='done'] [role='progressbar'] > div { background: var(--color-success); }
-  .queue-task[data-status='paused'] [role='progressbar'] > div { background: var(--color-warning); }
-  .queue-task[data-status='error'] [role='progressbar'] > div { background: var(--color-danger); }
+  .queue-progress {
+    appearance: none;
+    border: 0 solid;
+    overflow: clip;
+    display: block;
+    width: 100%;
+    height: 4px;
+    border-radius: 1e5px;
+    background: var(--color-panel-2);
+    --progress-bar-fill: var(--color-accent);
+  }
+  .queue-progress::-webkit-progress-bar {
+    background: transparent;
+  }
+  .queue-progress::-webkit-progress-value {
+    background: var(--progress-bar-fill);
+    border-radius: 1e5px;
+    transition: inline-size 150ms;
+  }
+  .queue-progress::-moz-progress-bar {
+    background: var(--progress-bar-fill);
+    border-radius: 1e5px;
+    transition: inline-size 150ms;
+  }
+  .queue-task[data-status='done'] .queue-progress { --progress-bar-fill: var(--color-success); }
+  .queue-task[data-status='paused'] .queue-progress { --progress-bar-fill: var(--color-warning); }
+  .queue-task[data-status='error'] .queue-progress { --progress-bar-fill: var(--color-danger); }
   .queue-task button { min-width: 30px; min-height: 30px; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; }
   .queue-task button:hover { background: var(--color-panel-2); }
   .queue-task input { width: 15px; height: 15px; accent-color: var(--color-accent); }
   button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
-  @media (prefers-reduced-motion: reduce) { [role='progressbar'] > div { transition: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    .queue-progress::-webkit-progress-value { transition: none; }
+    .queue-progress::-moz-progress-bar { transition: none; }
+  }
 </style>

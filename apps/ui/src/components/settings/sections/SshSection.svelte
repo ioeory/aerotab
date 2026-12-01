@@ -12,6 +12,7 @@
   import { appConfirm } from '../../../lib/confirm.svelte';
   import { getSessionInfo, type DesktopSessionInfo } from '../../../lib/sessionInfo';
   import { notifyResource, subscribeResource } from '../../../lib/resourceEvents';
+  import { getWebCapabilities } from '../../../lib/webCapabilities';
 
   interface Props { rpc: RpcClient; onError: (msg: string) => void }
   let { rpc, onError }: Props = $props();
@@ -48,6 +49,7 @@
   let tunnelTargetPort = $state(80);
   let tunnels = $state<TunnelMeta[]>([]);
   let tunnelsBusy = $state(false);
+  const tunnelsEnabled = getWebCapabilities().tunnels;
   let desktopSession = $state<DesktopSessionInfo | null>(null);
 
   async function refreshDesktopSession() {
@@ -86,6 +88,10 @@
   }
 
   async function loadTunnels() {
+    if (!tunnelsEnabled) {
+      tunnels = [];
+      return;
+    }
     tunnelsBusy = true;
     try {
       tunnels = await rpc.call<TunnelMeta[]>('tunnel.list', {});
@@ -372,6 +378,11 @@
   </label>
 
   <div class="section-h">{i18n.t('ssh.tunnels')}</div>
+  {#if !tunnelsEnabled}
+    <p class="hint">
+      {i18n.t('web.ssh.tunnelsDisabled')}
+    </p>
+  {:else}
   <label class="row">
     <span class="row-label">{i18n.t('ssh.tunnelKind')}</span>
     <select bind:value={tunnelKind}>
@@ -438,6 +449,7 @@
       {/each}
     {/if}
   </div>
+  {/if}
   </fieldset>
 </div>
 

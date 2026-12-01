@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { i18n } from '../lib/i18n.svelte';
   import { portal } from '../lib/portal';
   import ProfileTagEditor from './ProfileTagEditor.svelte';
@@ -16,10 +16,10 @@
   let { x, y, selected: initialSelected, knownTags, onSave, onClose }: Props = $props();
 
   let panel: HTMLDivElement | null = $state(null);
-  let selected = $state([...initialSelected]);
+  let selected = $state(untrack(() => [...initialSelected]));
   let tagEditor: ProfileTagEditor | null = $state(null);
-  let left = $state(x);
-  let top = $state(y);
+  let left = $state(untrack(() => x));
+  let top = $state(untrack(() => y));
 
   onMount(() => {
     void tick().then(() => {

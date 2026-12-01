@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import type { RpcClient } from '../lib/rpc';
   import type { StoredProfile } from '../lib/types';
   import { FileWorkspace, type FileLayout, type FileSide } from '../lib/fileWorkspace';
@@ -14,8 +14,8 @@
   import SftpTransferQueue from './SftpTransferQueue.svelte';
   interface Props { rpc: RpcClient; profiles: StoredProfile[]; onError: (message: string) => void }
   let { rpc, profiles, onError }: Props = $props();
-  const service = getFileTransferService(rpc);
-  transferTabBridge.configure(rpc);
+  const service = getFileTransferService(untrack(() => rpc));
+  $effect(() => { transferTabBridge.configure(rpc); });
   let layout = $state<FileLayout>({ version: 1, left: [], right: [], activeLeft: '', activeRight: '' });
   let tasks = $state<TransferTask[]>([]);
   let ready = $state(false);
