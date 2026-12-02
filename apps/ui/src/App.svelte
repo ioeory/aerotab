@@ -2416,7 +2416,7 @@
       {/if}
     </section>
   {/if}
-  <main class="session-workspace flex flex-col flex-1 min-w-0 bg-[var(--color-panel)]" class:workspace-hidden={workspacePage !== 'sessions'}>
+  <main class="session-workspace flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden bg-[var(--color-panel)]" class:workspace-hidden={workspacePage !== 'sessions'}>
     <div class="flex flex-col flex-1 min-h-0 min-w-0">
       <TabBar
         {rpc}
@@ -2581,7 +2581,7 @@
 
 
 
-    <footer class="px-3 py-1.5 border-t border-[var(--color-border-soft)] bg-[var(--color-panel)] flex items-center gap-3
+    <footer class="shrink-0 px-3 py-1.5 border-t border-[var(--color-border-soft)] bg-[var(--color-panel)] flex items-center gap-3
                    text-[12px] text-[var(--color-fg-muted)]">
       <button type="button"
               class="btn-ghost p-0.5 footer-nav-btn"

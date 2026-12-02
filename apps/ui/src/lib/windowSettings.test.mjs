@@ -44,3 +44,18 @@ test('partial persisted settings reset omitted fields while incremental callers 
   assert.equal(getWindowSettings().sidebarVisible, false);
   assert.equal(document.body.dataset.tabsLocation, 'top');
 });
+
+test('app.css keeps 100dvh on unzoomed html and percentage height on zoomed #root so footer never overflows', async () => {
+  const css = (await readFile(new URL('../app.css', import.meta.url), 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '');
+  const htmlBlock = css.match(/^html\s*\{([^}]+)\}/m)?.[1] ?? '';
+  const bodyBlock = css.match(/^body\s*\{([^}]+)\}/m)?.[1] ?? '';
+  const rootBlocks = [...css.matchAll(/^#root\s*\{([^}]+)\}/gm)].map(m => m[1]).join('\n');
+  assert.match(htmlBlock, /height:\s*100%;/);
+  assert.match(htmlBlock, /height:\s*100dvh;/);
+  assert.match(htmlBlock, /overflow:\s*hidden;/);
+  assert.match(bodyBlock, /height:\s*100%;/);
+  assert.match(bodyBlock, /overflow:\s*hidden;/);
+  assert.match(rootBlocks, /height:\s*100%;/);
+  assert.match(rootBlocks, /overflow:\s*hidden;/);
+  assert.doesNotMatch(rootBlocks, /100d?vh/);
+});

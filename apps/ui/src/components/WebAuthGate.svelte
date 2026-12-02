@@ -97,7 +97,7 @@
 </script>
 
 <main
-  class="fixed inset-0 z-[120] min-h-dvh overflow-y-auto bg-[var(--color-bg)] px-4 pt-10 pb-8 sm:flex sm:items-center sm:justify-center sm:py-6"
+  class="settings-overlay-root fixed inset-0 z-[120] h-full overflow-y-auto bg-[var(--color-bg)] px-4 pt-10 pb-8 sm:flex sm:items-center sm:justify-center sm:py-6"
 >
   <form
     method="post"

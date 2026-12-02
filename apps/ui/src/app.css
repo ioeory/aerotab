@@ -67,21 +67,42 @@
   --ring-focus: 0 0 0 2px var(--color-panel), 0 0 0 4px var(--color-focus-ring);
 }
 
-html, body, #root {
+html {
   height: 100%;
   height: 100dvh;
   margin: 0;
+  overflow: hidden;
+  background: transparent;
   color: var(--color-fg);
   font-family: var(--font-sans);
   font-size: 16px;
   -webkit-font-smoothing: antialiased;
 }
 
-html, body {
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
   background: transparent;
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
 }
 
 #root {
+  /* Keep percentage height (NOT 100dvh/100vh) on #root: it carries
+   * `zoom: var(--ui-spaciness)`. Viewport units are multiplied by CSS zoom in
+   * Chromium/WebView2, which overflows the window and pushes the footer off-screen
+   * whenever spaciness > 1. Dynamic viewport height (100dvh) belongs on unzoomed html. */
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
   /* Body background respects the Window-section opacity slider. Tauri's
    * window is configured with transparent:true, so reducing alpha lets the
    * OS desktop / wallpaper show through. Keep this to a single painted layer:
