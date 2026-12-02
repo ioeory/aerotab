@@ -136,7 +136,7 @@ export function displayGroupName(groupName: string, translate: (key: string) => 
 }
 
 export function sortProfiles(profiles: StoredProfile[]): StoredProfile[] {
-  return [...profiles].sort((a, b) => {
+  return profiles.toSorted((a, b) => {
     if (!!a.favorite !== !!b.favorite) return a.favorite ? -1 : 1;
     return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
   });

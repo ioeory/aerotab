@@ -23,7 +23,7 @@
 
   const selectedKeys = $derived(new Set(selected.map((t) => t.toLowerCase())));
   const sortedKnown = $derived(
-    [...knownTags].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })),
+    knownTags.toSorted((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })),
   );
 
   function isSelected(tag: string): boolean {

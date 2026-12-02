@@ -1,5 +1,6 @@
 <script lang="ts">
  import {onMount,onDestroy,tick,untrack} from 'svelte';
+ import { Sparkles, Plus, Settings, ArrowUp, ArrowDown, Square, Terminal as TerminalIcon } from '@lucide/svelte';
  import AiMarkdown from './ai/AiMarkdown.svelte';
  import HostSelect from './HostSelect.svelte';
  import { profileChoices } from './HostChoiceList.svelte';
@@ -255,10 +256,10 @@
  data-aerotab-focus-zone="" data-aerotab-ai-panel=""
  onkeydown={onCopyShortcut} oncontextmenu={openCopyMenu}>
  <header>
-  <div class="heading"><span class="spark">✦</span><strong>{t('title')}</strong><span class="badge" hidden={panelVisible&&troubleshootOpen}>{t(running?'running':'ready')}</span></div>
+  <div class="heading"><span class="spark" aria-hidden="true"><Sparkles size={15} /></span><strong>{t('title')}</strong><span class="badge" hidden={panelVisible&&troubleshootOpen}>{t(running?'running':'ready')}</span></div>
   <div class="header-actions">
    {#if panelVisible}<button type="button" class="troubleshoot-toggle" aria-pressed={troubleshootOpen} disabled={!troubleshootOpen&&(running||sending)} onclick={()=>troubleshootOpen?troubleshootOpen=false:openTroubleshoot()}>{aiTroubleshootMessages[i18n.resolvedLocale].title}</button>{/if}
-   <button title={t('clear')} aria-label={t('clear')} hidden={panelVisible&&troubleshootOpen} onclick={newConversation}>＋</button><button title={t('settings')} aria-label={t('settings')} onclick={onSettings}>⚙</button>
+   <button type="button" class="icon-btn" title={t('clear')} aria-label={t('clear')} hidden={panelVisible&&troubleshootOpen} onclick={newConversation}><Plus size={15} aria-hidden="true" /></button><button type="button" class="icon-btn" title={t('settings')} aria-label={t('settings')} onclick={onSettings}><Settings size={15} aria-hidden="true" /></button>
   </div>
  </header>
  {#if troubleshootMounted}
@@ -273,11 +274,11 @@
  {/if}
  <div class="legacy-chat" hidden={panelVisible&&troubleshootOpen}>
  <div class="feed" bind:this={feed} onscroll={trackScroll} aria-live="polite" role="log" aria-label={t('message')}>
- {#if !messages.length}<div class="empty"><span class="empty-icon">✦</span><h2>{t('welcome')}</h2><p>{t('welcomeHint')}</p>{#if enabled===false}<button onclick={onSettings}>{t('disabledHint')}</button>{/if}</div>{/if}
+ {#if !messages.length}<div class="empty"><span class="empty-icon" aria-hidden="true"><Sparkles size={24} /></span><h2>{t('welcome')}</h2><p>{t('welcomeHint')}</p>{#if enabled===false}<button type="button" onclick={onSettings}>{t('disabledHint')}</button>{/if}</div>{/if}
  {#each messages as m,index(index)}<article class:assistant={m.role==='assistant'} class:user={m.role==='user'}><div class="message-role">{m.role==='assistant'?t('title'):t('message')}</div>{#if m.role==='assistant'}{#if m.parts}{#each m.parts as part,partIndex(partIndex)}{#if part.type==='text'}<AiMarkdown text={part.text}/>{:else if part.type==='notice'}<p class="notice" role="status">{readableAiNotice(part,t)}</p>{:else}<AiToolActivity activity={displayActivity(part)} disabled={!running||sending||permissionChanging||approving.includes(part.approval?.approvalId??'')||resolved.includes(part.approval?.approvalId??'')} onApprove={allow=>{if(part.approval)void execute(()=>approve(part.approval!,allow));}}/>{/if}{/each}{:else}<AiMarkdown text={m.content}/>{/if}{:else}<div class="user-text">{m.content}</div>{/if}</article>{/each}
  </div>
  <div class="controls">
- {#if !followLatest&&messages.length}<button class="jump-latest" onclick={jumpLatest}>{t('latest')} ↓</button>{/if}
+ {#if !followLatest&&messages.length}<button type="button" class="jump-latest" onclick={jumpLatest}><span>{t('latest')}</span><ArrowDown size={13} aria-hidden="true" /></button>{/if}
  {#if error}<p role="alert" class="error">{error}</p>{/if}
  {#if permissionChanging}<p role="status">{t('permissionLocked')}</p>{/if}
  {#if (running||sending)&&isNewSeed(troubleshootSeed)}<p role="status">{pendingSeedMessage()}</p>{/if}
@@ -317,7 +318,7 @@
  <div class="composer">
   <textarea aria-label={t('message')} placeholder={t('placeholder')} rows="3" bind:value={message} disabled={running||sending||enabled===false} onkeydown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();void execute(send);}}}></textarea>
   <div class="composer-options"><div class="model-select"><select aria-label={t('model')} title={providers.find(p=>p.id===providerId)?.name??t('noProvider')} value={model} onchange={event=>selectModel(event.currentTarget.value)} disabled={running||sending||!providerId}><option value="">{t(providerId?'modelUnavailable':'noProvider')}</option>{#each models as choice}<option value={choice}>{providers.find(p=>p.id===providerId)?.name} · {choice}</option>{/each}</select></div></div>
-  <div class="composer-bottom"><div class="composer-tools"><button class:active={advanced} aria-label={t('addContext')} title={t('addContext')} onclick={()=>advanced=!advanced}>＋{#if context.length}<small>{context.length}</small>{/if}</button><button class="terminal-chip" class:active={readAuthorized} title={terminalTarget?paneTitle(terminalTarget):t('terminalTarget')} onclick={openBinding}><span>›_</span> {readAuthorized?t('linked'):t('targetChip')}</button></div><select class="mode" aria-label={t('mode')} value={mode} disabled={permissionChanging||sending} onchange={event=>void changeMode(event.currentTarget.value as AiPermissionMode)}><option value="observer">{t('observer')}</option><option value="confirm">{t('confirm')}</option><option value="auto">{t('auto')}</option></select>{#if running||sending}<button class="send stop" aria-label={t('stop')} title={t('stop')} onclick={()=>execute(stop)}>■</button>{:else}<button class="send" aria-label={t('sendShort')} title={t('sendShort')} disabled={sending||!message.trim()||enabled===false} onclick={()=>execute(send)}>↑</button>{/if}</div>
+  <div class="composer-bottom"><div class="composer-tools"><button type="button" class:active={advanced} aria-label={t('addContext')} title={t('addContext')} onclick={()=>advanced=!advanced}><Plus size={14} aria-hidden="true" />{#if context.length}<small>{context.length}</small>{/if}</button><button type="button" class="terminal-chip" class:active={readAuthorized} title={terminalTarget?paneTitle(terminalTarget):t('terminalTarget')} onclick={openBinding}><TerminalIcon size={12} aria-hidden="true" /><span>{readAuthorized?t('linked'):t('targetChip')}</span></button></div><select class="mode" aria-label={t('mode')} value={mode} disabled={permissionChanging||sending} onchange={event=>void changeMode(event.currentTarget.value as AiPermissionMode)}><option value="observer">{t('observer')}</option><option value="confirm">{t('confirm')}</option><option value="auto">{t('auto')}</option></select>{#if running||sending}<button type="button" class="send stop" aria-label={t('stop')} title={t('stop')} onclick={()=>execute(stop)}><Square size={12} aria-hidden="true" /></button>{:else}<button type="button" class="send" aria-label={t('sendShort')} title={t('sendShort')} disabled={sending||!message.trim()||enabled===false} onclick={()=>execute(send)}><ArrowUp size={15} aria-hidden="true" /></button>{/if}</div>
  </div>
  <div class="footer-status" role="status">{status||t(mode==='observer'?'observer':readAuthorized?'terminalShort':'noContext')}</div>
  </div>
@@ -329,17 +330,559 @@
  {/if}
 </div>
 <style>
- .chat:focus { outline: none; }
- .selection-copy { position: fixed; z-index: 70; padding: 6px 16px; box-shadow: 0 4px 12px var(--color-overlay); }
- .selection-copy:hover { background: var(--color-accent-soft); }
- .legacy-chat{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
- .troubleshoot-view{flex:1;min-height:0;min-width:0;overflow:auto}
- .chat [hidden]{display:none}
- .header-actions .troubleshoot-toggle{font-size:11px;white-space:nowrap;border:1px solid var(--color-border);padding:3px 6px}
- .troubleshoot-toggle[aria-pressed='true']{color:var(--color-accent);border-color:var(--color-accent)}
- .troubleshoot-destination{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:4px 12px 0}
- .troubleshoot-view>.error{padding:0 12px}
- .binding-actions{display:flex;flex-wrap:wrap;gap:5px}
- .notice{font-size:14px;color:var(--color-fg);padding:10px 12px;background:var(--color-bg-soft);border-left:2px solid var(--color-accent);border-radius:3px}.jump-latest{display:block;margin:0 auto 8px}.advanced-body[hidden]{display:none}
- .chat{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;box-sizing:border-box;color:var(--color-fg);background:var(--color-panel,var(--color-bg));font-size:12px;overflow:hidden}header{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--color-border);flex:none;gap:8px}.heading,.header-actions{display:flex;align-items:center;gap:7px}.spark{color:var(--color-accent);font-size:17px}.heading strong{font-size:12px;font-weight:650}.badge{font-size:9px;color:var(--color-fg-muted);border:1px solid var(--color-border);border-radius:4px;padding:1px 4px}.header-actions button{border:0;background:transparent;font-size:16px;padding:2px 5px}.feed{flex:1;overflow:auto;min-height:100px;min-width:0;padding:14px 12px;scrollbar-gutter:stable}.empty{display:flex;min-height:220px;height:100%;box-sizing:border-box;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px 8px;gap:8px}.empty-icon{font-size:29px;color:var(--color-accent);opacity:.8}.empty h2{font-size:16px;font-weight:550;margin:4px 0}.empty p{font-size:14px;max-width:250px;line-height:1.7;margin:0}p{font-size:14px;color:var(--color-fg);margin:6px 0;line-height:1.6}article{margin:0 0 22px;min-width:0}.message-role{font-size:10px;font-weight:600;color:var(--color-fg-muted);margin-bottom:6px}.user{margin-left:18px}.user-text{font-size:14px;padding:9px 12px;border:0;border-radius:10px 10px 2px 10px;background:var(--color-bg-soft);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;user-select:text}.assistant .message-role{color:var(--color-accent)}.controls{flex:none;padding:0 10px 5px;min-width:0;max-height:65%;overflow:auto}.composer{border:1px solid var(--color-border);border-radius:10px;background:var(--color-bg-soft);overflow:hidden;box-shadow:0 2px 8px #00000008}.composer:focus-within{border-color:var(--color-accent)}button,input,select,textarea{font:inherit;color:var(--color-fg);background:var(--color-bg-soft);border:1px solid var(--color-border);border-radius:5px;padding:5px 7px;max-width:100%;min-width:0;box-sizing:border-box}button{cursor:pointer}button:disabled{opacity:.4;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}.composer textarea{font-size:14px;border:0;border-radius:0;resize:vertical;display:block;width:100%;min-height:72px;max-height:180px;line-height:1.6;padding:12px;background:transparent;outline-offset:-3px}.composer-options{padding:0 8px 4px}.model-select{display:flex;gap:4px}.model-select select{border:0;background:transparent;color:var(--color-fg);font-size:12px;max-width:100%;padding:3px}.composer-bottom{display:flex;gap:5px;align-items:center;padding:5px 7px 7px}.composer-tools{display:flex;align-items:center;gap:3px;min-width:0;flex:1}.composer-tools button{border:0;background:transparent;padding:5px}.composer-tools .terminal-chip{font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:125px;color:var(--color-fg-muted)}.terminal-chip span{font-family:var(--font-mono,monospace)}.composer-tools .active{color:var(--color-accent);background:var(--color-panel)}.mode{font-size:10px;padding:5px 2px;border:0;background:transparent;width:72px}.send{font-size:18px;font-weight:650;background:var(--color-accent);color:var(--color-bg);border:0;width:29px;height:29px;padding:0;flex:none}.stop{font-size:13px}.footer-status{font-size:9px;text-align:center;color:var(--color-fg-muted);min-height:14px;padding-top:4px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.binding,.auto-confirm{border:1px solid var(--color-border);border-radius:8px;padding:9px;margin-bottom:8px}.auto-confirm{border-color:var(--color-danger,var(--color-accent));font-size:11px}.auto-confirm small{display:block;color:var(--color-fg-muted);overflow-wrap:anywhere}.toolbar{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}.accent{color:var(--color-accent);border-color:var(--color-accent)}label{display:block;margin:6px 0}label select, label textarea{display:block;width:100%;margin-top:4px}.binding label:has(input){display:flex;align-items:center;gap:5px}details{margin:5px 0}summary{cursor:pointer;color:var(--color-fg-muted);font-size:11px;padding:5px 0}.advanced-body{max-height:230px;overflow:auto;border:0;border-radius:0;padding:8px;margin-bottom:6px}.advanced-body select,.advanced-body input{margin:3px 0}.advanced-body textarea{width:100%;resize:vertical}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;font:11px/1.5 var(--font-mono,monospace);user-select:text}.error{color:var(--color-danger);overflow-wrap:anywhere}input[type=number]{width:75px}@media(max-width:340px){header{padding:8px}.badge{display:none}.feed{padding:12px 9px}.controls{padding-left:7px;padding-right:7px}.composer-tools .terminal-chip{max-width:100px}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+  .chat {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    box-sizing: border-box;
+    color: var(--color-fg);
+    background: var(--color-panel);
+    font-size: var(--text-compact);
+    overflow: hidden;
+  }
+
+  .chat:focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  .selection-copy {
+    position: fixed;
+    z-index: var(--z-menu);
+    padding: 5px 14px;
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-panel);
+  }
+
+  .selection-copy:hover {
+    background: var(--color-accent-soft);
+  }
+
+  .legacy-chat {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .troubleshoot-view {
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+  }
+
+  .chat [hidden] {
+    display: none;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background: var(--color-bg-soft);
+    border-bottom: 1px solid var(--color-border-soft);
+    flex: none;
+    gap: 8px;
+  }
+
+  .heading,
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .spark {
+    display: inline-grid;
+    place-items: center;
+    color: var(--color-accent);
+  }
+
+  .heading strong {
+    font-size: var(--text-compact);
+    font-weight: 600;
+  }
+
+  .badge {
+    font-size: var(--text-meta);
+    color: var(--color-fg-muted);
+    background: var(--color-panel-2);
+    border: 1px solid var(--color-border-soft);
+    border-radius: 999px;
+    padding: 0 7px;
+    line-height: 1.5;
+  }
+
+  .header-actions .icon-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 0;
+    padding: 0;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--color-fg-muted);
+  }
+
+  .header-actions .icon-btn:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+    color: var(--color-fg);
+  }
+
+  .header-actions .troubleshoot-toggle {
+    font-size: var(--text-meta);
+    white-space: nowrap;
+    border: 1px solid var(--color-border-soft);
+    border-radius: var(--radius-xs);
+    padding: 3px 8px;
+    background: var(--color-panel-2);
+  }
+
+  .troubleshoot-toggle[aria-pressed='true'] {
+    color: var(--color-accent-text);
+    background: var(--color-accent-soft);
+    border-color: color-mix(in oklab, var(--color-accent) 45%, var(--color-border-soft));
+  }
+
+  .troubleshoot-destination {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 6px 12px 0;
+  }
+
+  .troubleshoot-view > .error {
+    padding: 0 12px;
+  }
+
+  .binding-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .notice {
+    font-size: var(--text-compact);
+    color: var(--color-fg);
+    padding: 8px 10px;
+    background: var(--color-bg-soft);
+    border-left: 2px solid var(--color-accent);
+    border-radius: var(--radius-xs);
+  }
+
+  .jump-latest {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 auto 8px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: var(--text-meta);
+  }
+
+  .advanced-body[hidden] {
+    display: none;
+  }
+
+  .feed {
+    flex: 1;
+    overflow: auto;
+    min-height: 100px;
+    min-width: 0;
+    padding: 14px 12px;
+    scrollbar-gutter: stable;
+  }
+
+  .empty {
+    display: flex;
+    min-height: 200px;
+    height: 100%;
+    box-sizing: border-box;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 20px 10px;
+    gap: 8px;
+  }
+
+  .empty-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-md);
+    background: var(--color-accent-soft);
+    color: var(--color-accent);
+  }
+
+  .empty h2 {
+    font-size: var(--text-section);
+    font-weight: 600;
+    margin: 4px 0 0;
+  }
+
+  .empty p {
+    font-size: var(--text-compact);
+    color: var(--color-fg-muted);
+    max-width: 260px;
+    line-height: 1.55;
+    margin: 0;
+  }
+
+  p {
+    font-size: var(--text-compact);
+    color: var(--color-fg);
+    margin: 6px 0;
+    line-height: 1.55;
+  }
+
+  article {
+    margin: 0 0 18px;
+    min-width: 0;
+  }
+
+  .message-role {
+    font-size: var(--text-meta);
+    font-weight: 600;
+    color: var(--color-fg-muted);
+    margin-bottom: 5px;
+  }
+
+  .user {
+    margin-left: 16px;
+  }
+
+  .user-text {
+    font-size: var(--text-compact);
+    padding: 8px 11px;
+    border: 1px solid var(--color-border-soft);
+    border-radius: var(--radius-md) var(--radius-md) 2px var(--radius-md);
+    background: var(--color-bg-soft);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.55;
+    user-select: text;
+  }
+
+  .assistant .message-role {
+    color: var(--color-accent-text);
+  }
+
+  .controls {
+    flex: none;
+    padding: 6px 10px 6px;
+    min-width: 0;
+    max-height: 65%;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .composer {
+    border: 1px solid var(--color-border-soft);
+    border-radius: var(--radius-md);
+    background: var(--color-bg);
+    overflow: hidden;
+    box-shadow: var(--shadow-sm);
+    transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+  }
+
+  .composer:focus-within {
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-accent) 18%, transparent);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: var(--color-fg);
+    background: var(--color-bg-soft);
+    border: 1px solid var(--color-border-soft);
+    border-radius: var(--radius-xs);
+    padding: 5px 8px;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  button:focus-visible,
+  select:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  summary:focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .composer textarea {
+    font-size: var(--text-compact);
+    border: 0;
+    border-radius: 0;
+    resize: vertical;
+    display: block;
+    width: 100%;
+    min-height: 64px;
+    max-height: 180px;
+    line-height: 1.5;
+    padding: 10px 12px;
+    background: transparent;
+    outline: none;
+  }
+
+  .composer-options {
+    padding: 0 8px 4px;
+  }
+
+  .model-select {
+    display: flex;
+    gap: 4px;
+  }
+
+  .model-select select {
+    border: 0;
+    background: transparent;
+    color: var(--color-fg-muted);
+    font-size: var(--text-meta);
+    max-width: 100%;
+    padding: 2px 4px;
+  }
+
+  .composer-bottom {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    padding: 4px 8px 6px;
+    border-top: 1px solid color-mix(in oklab, var(--color-border-soft) 60%, transparent);
+  }
+
+  .composer-tools {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .composer-tools button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid transparent;
+    background: transparent;
+    padding: 4px 6px;
+    min-height: 26px;
+    border-radius: var(--radius-xs);
+    color: var(--color-fg-muted);
+  }
+
+  .composer-tools button:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+    color: var(--color-fg);
+  }
+
+  .composer-tools .terminal-chip {
+    font-size: var(--text-meta);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 132px;
+  }
+
+  .composer-tools .active {
+    color: var(--color-accent-text);
+    background: var(--color-accent-soft);
+    border-color: color-mix(in oklab, var(--color-accent) 35%, var(--color-border-soft));
+  }
+
+  .mode {
+    font-size: var(--text-meta);
+    padding: 3px 4px;
+    border: 0;
+    background: transparent;
+    color: var(--color-fg-muted);
+    width: 78px;
+  }
+
+  .send {
+    display: inline-grid;
+    place-items: center;
+    background: var(--color-accent);
+    color: var(--color-accent-fg);
+    border: 0;
+    border-radius: var(--radius-sm);
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    flex: none;
+  }
+
+  .send:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+
+  .stop {
+    background: var(--color-danger-soft);
+    color: var(--color-danger);
+    border: 1px solid color-mix(in oklab, var(--color-danger) 50%, var(--color-border-soft));
+  }
+
+  .footer-status {
+    font-size: var(--text-meta);
+    text-align: center;
+    color: var(--color-fg-muted);
+    min-height: 16px;
+    padding-top: 4px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .binding,
+  .auto-confirm {
+    border: 1px solid var(--color-border-soft);
+    border-radius: var(--radius-md);
+    background: var(--color-bg-soft);
+    padding: 10px;
+    margin-bottom: 8px;
+  }
+
+  .auto-confirm {
+    border-color: color-mix(in oklab, var(--color-danger) 55%, var(--color-border-soft));
+    background: var(--color-danger-soft);
+    font-size: var(--text-meta);
+  }
+
+  .auto-confirm small {
+    display: block;
+    color: var(--color-fg-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .toolbar {
+    display: flex;
+    gap: 6px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+
+  .accent {
+    color: var(--color-accent-text);
+    border-color: var(--color-accent);
+  }
+
+  label {
+    display: block;
+    margin: 6px 0;
+    font-size: var(--text-meta);
+    color: var(--color-fg-muted);
+  }
+
+  label select,
+  label textarea {
+    display: block;
+    width: 100%;
+    margin-top: 4px;
+    color: var(--color-fg);
+  }
+
+  .binding label:has(input) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--color-fg);
+  }
+
+  details {
+    margin: 5px 0;
+  }
+
+  summary {
+    cursor: pointer;
+    color: var(--color-fg-muted);
+    font-size: var(--text-meta);
+    padding: 4px 0;
+  }
+
+  .advanced-body {
+    max-height: 230px;
+    overflow: auto;
+    border: 1px solid var(--color-border-soft);
+    border-radius: var(--radius-sm);
+    background: var(--color-bg-soft);
+    padding: 8px;
+    margin-bottom: 6px;
+  }
+
+  .advanced-body select,
+  .advanced-body input {
+    margin: 3px 0;
+  }
+
+  .advanced-body textarea {
+    width: 100%;
+    resize: vertical;
+  }
+
+  pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 200px;
+    overflow: auto;
+    font: var(--text-meta)/1.5 var(--font-mono);
+    user-select: text;
+  }
+
+  .error {
+    color: var(--color-danger);
+    overflow-wrap: anywhere;
+  }
+
+  input[type=number] {
+    width: 78px;
+  }
+
+  @media (max-width: 340px) {
+    header {
+      padding: 8px;
+    }
+    .badge {
+      display: none;
+    }
+    .feed {
+      padding: 12px 9px;
+    }
+    .controls {
+      padding-left: 7px;
+      padding-right: 7px;
+    }
+    .composer-tools .terminal-chip {
+      max-width: 100px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      scroll-behavior: auto !important;
+      transition: none !important;
+      animation: none !important;
+    }
+  }
 </style>

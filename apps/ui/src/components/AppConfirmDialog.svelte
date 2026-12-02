@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { AlertTriangle } from '@lucide/svelte';
   import { confirmUi } from '../lib/confirm.svelte';
   import { i18n } from '../lib/i18n.svelte';
   import { portal } from '../lib/portal';
@@ -7,9 +8,12 @@
   let dialog = $state<HTMLDialogElement | null>(null);
   let promptInput = $state<HTMLInputElement | null>(null);
   let promptTextarea = $state<HTMLTextAreaElement | null>(null);
+  let cancelButton = $state<HTMLButtonElement | null>(null);
+  let confirmButton = $state<HTMLButtonElement | null>(null);
 
   const pending = $derived(confirmUi.pending);
   const isPrompt = $derived(pending?.kind === 'prompt');
+  const isDanger = $derived(pending?.kind === 'confirm' && !!pending.danger);
 
   function positionDialog() {
     if (!dialog || !pending?.position) return;
@@ -35,7 +39,7 @@
       confirmUi.promptValue = pending.defaultValue;
     }
     void tick().then(() => {
-      dialog?.showModal();
+      if (dialog && !dialog.open) dialog.showModal();
       if (pending?.position) positionDialog();
       if (pending.kind === 'prompt') {
         if (pending.multiline) {
@@ -45,6 +49,11 @@
           promptInput?.focus();
           promptInput?.select();
         }
+      } else if (pending.danger) {
+        // Safe default focus on Cancel for destructive confirmations (modern-web-guidance: dialog)
+        cancelButton?.focus();
+      } else {
+        confirmButton?.focus();
       }
     });
   });
@@ -85,15 +94,10 @@
     if (!confirmUi.wasSettled() && confirmUi.pending) {
       confirmUi.cancel();
     }
+    if (dialog) dialog.returnValue = '';
     confirmUi.resetSettled();
   }
 
-  function onKeydown(ev: KeyboardEvent) {
-    if (ev.key === 'Escape') {
-      ev.preventDefault();
-      onCancel();
-    }
-  }
   function dialogLabelledBy(): string {
     return pending?.title ? 'app-confirm-title' : 'app-confirm-message';
   }
@@ -107,28 +111,39 @@
   <div use:portal class="contents">
     <dialog
       bind:this={dialog}
-      class="app-confirm-dialog {pending?.position ? 'app-confirm-dialog--anchored' : ''} w-[min(520px,calc(100vw-32px))] min-w-0 max-h-[calc(100dvh-32px)] overflow-y-auto"
+      class="app-confirm-dialog {pending?.position ? 'app-confirm-dialog--anchored' : ''} w-[min(460px,calc(100vw-32px))] min-w-0 max-h-[calc(100dvh-32px)] overflow-y-auto"
       style={dialogStyle()}
       onclose={onDialogClose}
-      onkeydown={onKeydown}
       aria-labelledby={dialogLabelledBy()}
       aria-describedby={dialogDescribedBy()}
     >
-      <div class="p-5">
+      <div class="confirm-body">
         {#if pending.title}
-          <h2 id="app-confirm-title" class="text-[length:var(--text-section,20px)] font-semibold text-[var(--color-fg)] mb-2">
-            {pending.title}
-          </h2>
+          <div class="confirm-title-row">
+            {#if isDanger}
+              <span class="confirm-danger-icon" aria-hidden="true">
+                <AlertTriangle size={16} />
+              </span>
+            {/if}
+            <h1 id="app-confirm-title" class="confirm-title">{pending.title}</h1>
+          </div>
         {/if}
-        <p id="app-confirm-message" class="text-[length:var(--text-ui,16px)] [overflow-wrap:anywhere] leading-relaxed text-[var(--color-fg)] whitespace-pre-wrap">
-          {pending.message}
-        </p>
+
+        <div class="confirm-msg-row">
+          {#if isDanger && !pending.title}
+            <span class="confirm-danger-icon" aria-hidden="true">
+              <AlertTriangle size={16} />
+            </span>
+          {/if}
+          <p id="app-confirm-message" class="confirm-message">{pending.message}</p>
+        </div>
+
         {#if isPrompt && pending.kind === 'prompt'}
           {#if pending.multiline}
             <textarea
               bind:this={promptTextarea}
               bind:value={confirmUi.promptValue}
-              class="input w-full mt-4 resize-y min-h-[72px]"
+              class="input w-full mt-3 resize-y min-h-[76px]"
               rows={pending.rows}
               placeholder={pending.placeholder ?? ''}
               aria-labelledby="app-confirm-message"
@@ -144,7 +159,7 @@
               bind:this={promptInput}
               bind:value={confirmUi.promptValue}
               type="text"
-              class="input w-full mt-4"
+              class="input w-full mt-3"
               placeholder={pending.placeholder ?? ''}
               aria-labelledby="app-confirm-message"
               onkeydown={(e) => {
@@ -156,19 +171,80 @@
             />
           {/if}
         {/if}
-        <div class="flex flex-wrap justify-end gap-2 mt-5">
-          <button type="button" class="btn-secondary" onclick={onCancel}>
-            {cancelLabel()}
-          </button>
-          <button
-            type="button"
-            class={pending.kind === 'confirm' && pending.danger ? 'btn-danger' : 'btn-primary'}
-            onclick={onConfirm}
-          >
-            {confirmLabel()}
-          </button>
-        </div>
       </div>
+
+      <footer class="confirm-footer">
+        <button bind:this={cancelButton} type="button" class="btn-secondary" onclick={onCancel}>
+          {cancelLabel()}
+        </button>
+        <button
+          bind:this={confirmButton}
+          type="button"
+          class={isDanger ? 'btn-danger' : 'btn-primary'}
+          onclick={onConfirm}
+        >
+          {confirmLabel()}
+        </button>
+      </footer>
     </dialog>
   </div>
 {/if}
+
+<style>
+  .confirm-body {
+    padding: 18px 20px 16px;
+  }
+
+  .confirm-title-row,
+  .confirm-msg-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .confirm-title-row {
+    align-items: center;
+    margin-bottom: 8px;
+  }
+
+  .confirm-danger-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-sm);
+    background: var(--color-danger-soft);
+    color: var(--color-danger);
+    border: 1px solid color-mix(in oklab, var(--color-danger) 40%, var(--color-border-soft));
+    flex-shrink: 0;
+  }
+
+  .confirm-title {
+    margin: 0;
+    font-size: var(--text-section);
+    line-height: 1.3;
+    font-weight: 600;
+    color: var(--color-fg);
+  }
+
+  .confirm-message {
+    margin: 0;
+    font-size: var(--text-ui);
+    line-height: var(--leading-help);
+    color: var(--color-fg);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .confirm-footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 20px;
+    background: var(--color-bg-soft);
+    border-top: 1px solid var(--color-border-soft);
+  }
+</style>

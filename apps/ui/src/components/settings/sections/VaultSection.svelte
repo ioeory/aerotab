@@ -3,7 +3,7 @@
   // `vault.*` IPC family in src-tauri/src/commands.rs which is backed by
   // src-tauri/src/vault.rs (ChaCha20-Poly1305 + Argon2 envelope).
   import { onMount } from 'svelte';
-  import { KeyRound, Lock, Unlock, Plus, Trash2, Eye, EyeOff, Pencil } from '@lucide/svelte';
+  import { KeyRound, Lock, Unlock, Plus, Trash2, Eye, EyeOff, Pencil, Copy } from '@lucide/svelte';
   import type { RpcClient } from '../../../lib/rpc';
   import { i18n } from '../../../lib/i18n.svelte';
   import { appConfirm } from '../../../lib/confirm.svelte';
@@ -336,12 +336,12 @@
                 {/if}
               </td>
               <td class="actions-col">
-                <button class="icon" title={t('reveal')} onclick={() => void reveal(e)}>
-                  {#if revealedId === e.id}<EyeOff size={14} />{:else}<Eye size={14} />{/if}
+                <button type="button" class="icon" title={t('reveal')} aria-label={t('reveal')} onclick={() => void reveal(e)}>
+                  {#if revealedId === e.id}<EyeOff size={14} aria-hidden="true" />{:else}<Eye size={14} aria-hidden="true" />{/if}
                 </button>
-                <button class="icon" title={t('copy')} onclick={() => void copySecret(e)}>📋</button>
-                <button class="icon" title={t('edit')} onclick={() => void editEntry(e)}><Pencil size={14} /></button>
-                <button class="icon danger" title={t('remove')} onclick={() => void deleteEntry(e.id)}><Trash2 size={14} /></button>
+                <button type="button" class="icon" title={t('copy')} aria-label={t('copy')} onclick={() => void copySecret(e)}><Copy size={14} aria-hidden="true" /></button>
+                <button type="button" class="icon" title={t('edit')} aria-label={t('edit')} onclick={() => void editEntry(e)}><Pencil size={14} aria-hidden="true" /></button>
+                <button type="button" class="icon danger" title={t('remove')} aria-label={t('remove')} onclick={() => void deleteEntry(e.id)}><Trash2 size={14} aria-hidden="true" /></button>
               </td>
             </tr>
           {/each}

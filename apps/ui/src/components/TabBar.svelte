@@ -242,7 +242,7 @@
         type="button"
         title={tab.kind === 'transfer' ? i18n.t('tabbar.closeTransferTab') : i18n.t('tabbar.closeTab')}
         aria-label={tab.kind === 'transfer' ? i18n.t('tabbar.closeTransferTab') : i18n.t('tabbar.closeTab')}
-        class="opacity-50 group-hover:opacity-100 hover:text-[var(--color-danger)] -mr-1 p-0.5"
+        class="tab-close-btn opacity-55 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-[var(--color-danger)] -mr-1 p-0.5"
         onclick={(e) => closeTab(tab, e)}
       >
         <X size={12} />
@@ -344,8 +344,8 @@
     use:workspaceMenu={closeMenu}
     data-aerotab-context-menu=""
     data-aerotab-menu-open=""
-    class="panel fixed z-[200] min-w-[180px] py-1 text-[12px]"
-    style="left: {menuX}px; top: {menuY}px;"
+    class="panel fixed min-w-[180px] p-1 text-[length:var(--text-compact)]"
+    style="left: {menuX}px; top: {menuY}px; z-index: var(--z-menu);"
     role="menu"
   >
     <button type="button" class="ctx-item" role="menuitem"
@@ -396,76 +396,135 @@
   .tabbar-shell {
     min-width: 0;
     gap: 4px;
-    padding: 6px 8px 0;
+    padding: 5px 8px 0;
     background: var(--color-bg-soft);
     border-bottom: 1px solid var(--color-border-soft);
-    font-size: var(--text-compact, 14px);
+    font-size: var(--text-compact);
   }
-  .tab-strip { scrollbar-width: thin; }
+  .tab-strip {
+    scrollbar-width: thin;
+  }
   .tab-actions {
     position: sticky;
     right: 0;
-    margin-bottom: 5px;
-    padding-left: 8px;
+    margin-bottom: 4px;
+    padding-left: 6px;
     border-left: 1px solid var(--color-border-soft);
     background: var(--color-bg-soft);
   }
   .tab-shell {
     position: relative;
     flex: 0 1 auto;
-    min-width: 112px;
-    min-height: 38px;
-    max-width: 280px;
-    font-size: var(--text-compact, 14px);
+    min-width: 108px;
+    min-height: 32px;
+    max-width: 240px;
+    font-size: var(--text-compact);
     font-weight: 500;
-    border-radius: 7px 7px 0 0;
-    transition: background 120ms ease;
+    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+    transition:
+      background-color var(--duration-fast) ease,
+      color var(--duration-fast) ease,
+      border-color var(--duration-fast) ease;
   }
   .tab-shell[aria-selected='true'] {
     background: var(--color-panel);
     border-color: var(--color-border-soft);
-    box-shadow: inset 0 2px var(--color-accent);
+    border-bottom-color: var(--color-panel);
+    box-shadow: inset 0 2px 0 var(--color-accent);
   }
-  .tab-shell > span:not(.truncate) { font-size: var(--text-meta, 12px); }
-  .tab-shell > button { min-width: 24px; min-height: 24px; border-radius: 4px; }
-  .tab-shell > button:hover { background: var(--color-panel-2); }
-  .tab-new-button { align-self: center; margin-bottom: 4px; }
-  .tab-new-button, .tab-actions button { min-width: 30px; min-height: 30px; }
+  .tab-shell > span:not(.truncate) {
+    font-size: var(--text-meta);
+  }
+  .tab-shell > button {
+    min-width: 22px;
+    min-height: 22px;
+    display: inline-grid;
+    place-items: center;
+    border-radius: var(--radius-xs);
+  }
+  .tab-shell > button:hover {
+    background: var(--color-surface-hover);
+  }
+  .tab-new-button {
+    align-self: center;
+    margin-bottom: 3px;
+  }
+  .tab-new-button,
+  .tab-actions button {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 4px;
+  }
+  @media (hover: none) {
+    .tab-close-btn {
+      opacity: 1;
+    }
+  }
   :global(.workspace-menu) {
-    padding: 5px;
+    padding: 4px;
     max-height: calc(100vh - 16px);
     max-height: calc(100dvh - 16px);
     overflow-y: auto;
     border: 1px solid var(--color-border);
-    border-radius: 9px;
+    border-radius: var(--radius-md);
     background: var(--color-surface-raised);
     color: var(--color-fg);
-    font-size: var(--text-compact, 14px);
-    line-height: 1.5;
+    font-size: var(--text-compact);
+    line-height: 1.45;
     box-shadow: var(--shadow-panel);
   }
   :global(.workspace-menu button) {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     width: 100%;
-    min-height: 34px;
-    padding: 6px 10px;
-    border-radius: 5px;
+    min-height: 30px;
+    padding: 5px 9px;
+    border-radius: var(--radius-xs);
     text-align: left;
     font-size: inherit;
+    transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
   }
   :global(.workspace-menu button:hover:not(:disabled)),
-  :global(.workspace-menu button:focus-visible) { background: var(--color-panel-2); }
-  :global(.workspace-menu button:focus-visible) { outline: 2px solid var(--color-accent); outline-offset: -2px; }
-  :global(.workspace-menu button:disabled) { opacity: 0.5; cursor: not-allowed; }
-  :global(.workspace-menu svg) { flex-shrink: 0; }
-  :global(.workspace-menu kbd) { margin-left: auto; font-size: var(--text-meta, 12px); color: var(--color-fg-muted); }
-  .tab-shell:focus-visible, .tabbar-shell button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
-  @media (max-width: 900px) {
-    .tab-actions { gap: 0; padding-left: 4px; }
-    .tab-actions button { min-width: 26px; }
-    .tab-shell { min-width: 96px; }
+  :global(.workspace-menu button:focus-visible) {
+    background: var(--color-surface-hover);
   }
-  @media (prefers-reduced-motion: reduce) { .tab-shell { transition: none; } }
+  :global(.workspace-menu button:focus-visible) {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: -2px;
+  }
+  :global(.workspace-menu button:disabled) {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  :global(.workspace-menu svg) {
+    flex-shrink: 0;
+  }
+  :global(.workspace-menu kbd) {
+    margin-left: auto;
+    font-size: var(--text-meta);
+    color: var(--color-fg-muted);
+  }
+  .tab-shell:focus-visible,
+  .tabbar-shell button:focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: -2px;
+  }
+  @media (max-width: 900px) {
+    .tab-actions {
+      gap: 0;
+      padding-left: 4px;
+    }
+    .tab-actions button {
+      min-width: 26px;
+    }
+    .tab-shell {
+      min-width: 96px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tab-shell {
+      transition: none;
+    }
+  }
 </style>

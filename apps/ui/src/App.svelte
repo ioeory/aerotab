@@ -123,7 +123,7 @@
   } from './lib/webCapabilities';
 
   const rpc = instrumentRpcClient(selectClient());
-  const buildId = '0.3.9-web-terminal';
+  const buildId = '0.4.0-pro-ui';
   type SettingsSectionId =
     | 'application'
     | 'appearance'
@@ -2788,12 +2788,46 @@
 {/each}
 
 <style>
-  .resource-host{display:flex;flex:1;min-width:0;min-height:0;overflow:hidden}
-  .workspace-hidden{display:none!important}
-  .session-workspace{min-height:0}
-  .session-auxiliary-toolbar{display:flex;justify-content:flex-end;gap:8px;padding:3px 12px;border-top:1px solid var(--color-border-soft)}
-  .session-auxiliary-toolbar button[aria-pressed="true"]{color:var(--color-accent);background:var(--color-accent-soft)}
+  .resource-host {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .workspace-hidden {
+    display: none !important;
+  }
+  .session-workspace {
+    min-height: 0;
+  }
+  .session-auxiliary-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    background: var(--color-bg-soft);
+    border-bottom: 1px solid var(--color-border-soft);
+  }
+  .session-auxiliary-toolbar button {
+    min-height: 24px;
+    padding: 2px 9px;
+    font-size: var(--text-meta);
+    font-weight: 500;
+    border-radius: var(--radius-xs);
+  }
+  .session-auxiliary-toolbar button[aria-pressed="true"] {
+    color: var(--color-accent-text);
+    background: var(--color-accent-soft);
+    border-color: color-mix(in oklab, var(--color-accent) 35%, var(--color-border-soft));
+  }
   @media (pointer: coarse), (max-width: 640px) {
-    .footer-nav-btn, .web-lock-btn { min-height: 36px; min-width: 36px; padding-inline: 8px; }
+    .footer-nav-btn,
+    .web-lock-btn {
+      min-height: 36px;
+      min-width: 36px;
+      padding-inline: 8px;
+    }
   }
 </style>

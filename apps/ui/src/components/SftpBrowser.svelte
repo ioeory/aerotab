@@ -542,7 +542,7 @@
   }
 
   function sortEntries(list: SftpEntry[]): SftpEntry[] {
-    return [...list].sort((a, b) => {
+    return list.toSorted((a, b) => {
       if (a.kind !== b.kind) return a.kind === 'Dir' ? -1 : 1;
       return a.name.localeCompare(b.name);
     });

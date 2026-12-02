@@ -11,7 +11,7 @@
   --color-border-soft: #373d46;
   --color-fg: #f0f1f3;
   --color-fg-muted: #b5bcc6;
-  --color-fg-subtle: #b5bcc6;
+  --color-fg-subtle: #9aa3b0;
   --color-accent: #a9bdf0;
   --color-accent-fg: #17191c;
   --color-accent-text: #a9bdf0;
@@ -19,7 +19,7 @@
   --color-surface-hover: #2e3135;
   --color-surface-selected: #363c49;
   --color-surface-disabled: #272b30;
-  --color-fg-disabled: #b5bcc6;
+  --color-fg-disabled: #838b96;
   --color-focus-ring: #a9bdf0;
   --color-success: #a4d7ad;
   --color-danger: #f2a3ab;
@@ -28,42 +28,61 @@
   --color-info: #a5c2ff;
   --color-scrollbar-thumb: #49515c;
   --color-scrollbar-hover: #b5bcc6;
+  --color-overlay: #00000099;
 
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
 
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 10px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
 
-  --font-sans: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", "Menlo", monospace;
-  --text-ui: 1rem;
-  --text-compact: 0.875rem;
-  --text-meta: 0.75rem;
-  --text-heading: 1.625rem;
-  --text-section: 1.25rem;
-  --leading-ui: 1.5;
-  --leading-help: 1.6;
+  --font-sans: "Inter", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, "SFMono-Regular", "Menlo", monospace;
+
+  /* High-density Pro IDE type scale (13–14px base, 12px minimum floor) */
+  --text-ui: 0.875rem;      /* 14px */
+  --text-compact: 0.8125rem; /* 13px */
+  --text-meta: 0.75rem;      /* 12px */
+  --text-section: 1.0625rem; /* 17px */
+  --text-heading: 1.25rem;   /* 20px */
+  --leading-ui: 1.45;
+  --leading-help: 1.55;
 }
 
 :root {
+  color-scheme: dark light;
+  accent-color: var(--color-accent);
+
+  --z-dock: 20;
+  --z-float: 45;
   --z-modal: 50;
+  --z-palette: 60;
+  --z-drawer: 65;
+  --z-wizard: 71;
   --z-menu: 120;
   --z-tooltip: 130;
-}
+  --z-dialog: 200;
 
-/* Window-section live-applied tokens. Defaults match a maximised opaque
- * window with the standard UI scale. WindowSection writes new values via
- * `lib/windowSettings.ts`. */
-:root {
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-slow: 240ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Window-section live-applied tokens. Defaults match a maximised opaque
+   * window with the standard UI scale. WindowSection writes new values via
+   * `lib/windowSettings.ts`. */
   --ui-opacity: 1;
   --ui-bg-opacity-percent: 100%;
   --ui-spaciness: 1;
-  --shadow-panel: 0 4px 16px rgba(0, 0, 0, 0.16);
-  --shadow-lg: 0 12px 36px rgba(0, 0, 0, 0.24);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.14);
+  --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.24), 0 1px 3px rgba(0, 0, 0, 0.16);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.38), 0 2px 8px rgba(0, 0, 0, 0.22);
   --ring-focus: 0 0 0 2px var(--color-panel), 0 0 0 4px var(--color-focus-ring);
 }
 
@@ -77,6 +96,7 @@ html {
   font-family: var(--font-sans);
   font-size: 16px;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 body {
@@ -86,7 +106,8 @@ body {
   background: transparent;
   color: var(--color-fg);
   font-family: var(--font-sans);
-  font-size: 16px;
+  font-size: var(--text-ui);
+  line-height: var(--leading-ui);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -101,7 +122,7 @@ body {
   overflow: hidden;
   color: var(--color-fg);
   font-family: var(--font-sans);
-  font-size: 16px;
+  font-size: var(--text-ui);
   -webkit-font-smoothing: antialiased;
   /* Body background respects the Window-section opacity slider. Tauri's
    * window is configured with transparent:true, so reducing alpha lets the
@@ -171,6 +192,12 @@ body[data-frame-style="frameless"] { /* reserved for custom titlebar */ }
 * { box-sizing: border-box; }
 button { font-family: inherit; }
 
+/* Universal keyboard focus indicator */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
 /* WebView2 paints native popup rows separately from the styled select.
  * Always provide BOTH colors; inherited light text on its default white popup
  * is unreadable. These rules deliberately do not use translucent utilities. */
@@ -224,23 +251,68 @@ body[data-translucent="true"] .xterm canvas {
   * {
     scrollbar-width: auto;
   }
-  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-track { background: var(--scrollbar-track); }
-  ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 8px; }
+  ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 999px; }
   ::-webkit-scrollbar-thumb:hover { background: var(--color-scrollbar-hover); }
 }
 
-/* Dialogs (Svelte <dialog>) */
+/* Native <dialog> — top-layer entry/exit motion & scroll containment */
 dialog {
   background: var(--color-panel);
   color: var(--color-fg);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: 0;
-  box-shadow: 0 24px 80px rgba(0,0,0,0.55);
-  z-index: 200;
+  box-shadow: var(--shadow-lg);
+  z-index: var(--z-dialog);
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
 }
-dialog::backdrop { background: rgba(0,0,0,0.55); backdrop-filter: blur(2px); z-index: 199; }
+@media (prefers-reduced-motion: no-preference) {
+  dialog {
+    transform: translateY(6px) scale(0.98);
+  }
+}
+dialog[open] {
+  opacity: 1;
+  @starting-style {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open] {
+    transform: translateY(0) scale(1);
+    @starting-style {
+      transform: translateY(6px) scale(0.98);
+    }
+  }
+}
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  background-color: transparent;
+  backdrop-filter: blur(0px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  z-index: calc(var(--z-dialog) - 1);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+}
+dialog[open]::backdrop {
+  background-color: var(--color-overlay, rgba(0, 0, 0, 0.56));
+  backdrop-filter: blur(3px);
+  @starting-style {
+    background-color: transparent;
+    backdrop-filter: blur(0px);
+  }
+}
 
 /* Positioned confirm/prompt dialogs (anchored near click) */
 dialog.app-confirm-dialog--anchored {
@@ -252,163 +324,83 @@ dialog.app-confirm-dialog--anchored {
   overflow: auto;
 }
 
-.btn-danger {
-  padding: 6px 14px;
-  border-radius: var(--radius-md);
-  font-size: var(--text-compact);
-  font-weight: 500;
-  cursor: pointer;
-  border: 1px solid var(--color-danger);
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-  transition: background-color 180ms ease, border-color 180ms ease;
-}
-.btn-danger:hover:not([disabled]) {
-  background: color-mix(in srgb, var(--color-danger) 20%, var(--color-panel));
-  border-color: var(--color-danger);
-}
-.btn-danger:focus-visible {
-  outline: 2px solid var(--color-danger);
-  outline-offset: 2px;
-}
-
-/* Shared settings primitives are scoped: never style terminal grid descendants. */
-.settings-section {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-  min-width: 0;
-  font-size: var(--text-ui);
-  line-height: var(--leading-ui);
-  overflow-wrap: anywhere;
-}
-.settings-section h2 {
-  font-size: var(--text-section);
-  font-weight: 600;
-  color: var(--color-fg);
-  margin: 0 0 4px 0;
-}
-.settings-section .section-h {
-  font-size: var(--text-compact);
-  font-weight: 600;
-  letter-spacing: 0.025em;
-  color: var(--color-fg-muted);
-  margin: 14px 0 6px;
-}
-.settings-section .lbl {
-  display: block;
-  font-size: var(--text-ui);
-  color: var(--color-fg-muted);
-  margin-top: 8px;
-  margin-bottom: 4px;
-}
-.settings-section .input,
-.settings-section .select {
-  width: 100%;
-  background: var(--color-bg);
-  color: var(--color-fg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  padding: 8px 12px;
-  min-height: 40px;
-  font: inherit;
-  font-size: var(--text-ui);
-  line-height: var(--leading-ui);
-  outline: none;
-}
-.settings-section .input:focus,
-.settings-section .select:focus { border-color: var(--color-accent); }
-.settings-section .help {
-  font-size: var(--text-compact);
-  color: var(--color-fg-muted);
-  line-height: var(--leading-help);
-  margin-top: 6px;
-  max-width: 72ch;
-}
-.settings-section .row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--color-fg);
-}
-.settings-section .btn-primary {
-  background: var(--color-accent);
-  color: var(--color-accent-fg);
-  border: none;
-  padding: 6px 14px;
-  border-radius: var(--radius-sm);
-  font-weight: 600;
-  cursor: pointer;
-}
-.settings-section .btn-primary[disabled] {
-  color: var(--color-fg-disabled);
-  background: var(--color-surface-disabled);
-  cursor: not-allowed;
-}
-.settings-section .btn-secondary {
-  background: var(--color-panel-2);
-  color: var(--color-fg);
-  border: 1px solid var(--color-border);
-  padding: 6px 14px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-.settings-section .placeholder {
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-md);
-  padding: 24px;
-  text-align: center;
-  color: var(--color-fg-muted);
-  font-size: var(--text-compact);
-}
-
-/* Visual bell flash for terminal panes. */
-.bell-flash {
-  animation: bell-flash-kf 180ms ease-out;
-}
-@keyframes bell-flash-kf {
-  0%   { box-shadow: inset 0 0 0 9999px rgba(255,255,255,0); }
-  40%  { box-shadow: inset 0 0 0 9999px rgba(255,255,255,0.18); }
-  100% { box-shadow: inset 0 0 0 9999px rgba(255,255,255,0); }
-}
-
-/* Shell UI utilities (UI UX Pro Max — see docs/design-system/MASTER.md) */
+/* Reduced motion: disable transforms, shorten fades */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+  dialog,
+  dialog::backdrop {
+    transition-duration: 80ms !important;
+  }
 }
 
+/* ==========================================================================
+ * Core Control Primitives (Pro IDE Density)
+ * ========================================================================== */
+
 .btn,
+.btn-primary,
+.btn-secondary,
+.btn-ghost,
+.btn-danger,
 .settings-section .btn-primary,
 .settings-section .btn-secondary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
-  padding: 6px 14px;
+  gap: 6px;
+  padding: 5px 12px;
+  min-height: 32px;
   border-radius: var(--radius-sm);
   font: inherit;
-  font-weight: 600;
-  font-size: var(--text-ui);
-  line-height: var(--leading-ui);
-  min-height: 40px;
+  font-size: var(--text-compact);
+  font-weight: 500;
+  line-height: 1.3;
   cursor: pointer;
-  transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, opacity 180ms ease;
+  white-space: nowrap;
+  transition:
+    background-color var(--duration-fast) ease,
+    color var(--duration-fast) ease,
+    border-color var(--duration-fast) ease,
+    box-shadow var(--duration-fast) ease,
+    opacity var(--duration-fast) ease,
+    transform var(--duration-fast) ease;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .btn:active:not([disabled]),
+  .btn-primary:active:not([disabled]),
+  .btn-secondary:active:not([disabled]),
+  .btn-danger:active:not([disabled]),
+  .settings-section .btn-primary:active:not([disabled]),
+  .settings-section .btn-secondary:active:not([disabled]) {
+    transform: scale(0.98);
+  }
+}
+
 .btn:focus-visible,
+.btn-primary:focus-visible,
+.btn-secondary:focus-visible,
+.btn-ghost:focus-visible,
 .settings-section .btn-primary:focus-visible,
 .settings-section .btn-secondary:focus-visible {
-  outline: none;
-  box-shadow: var(--ring-focus);
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
 }
+
 .btn[disabled],
+.btn-primary[disabled],
+.btn-secondary[disabled],
+.btn-ghost[disabled],
+.btn-danger[disabled],
 .settings-section :is(.btn-primary, .btn-secondary)[disabled] {
   color: var(--color-fg-disabled);
   background: var(--color-surface-disabled);
   border-color: var(--color-border-soft);
+  opacity: 0.65;
   cursor: not-allowed;
 }
 
@@ -417,21 +409,23 @@ dialog.app-confirm-dialog--anchored {
   background: var(--color-accent);
   color: var(--color-accent-fg);
   border: 1px solid transparent;
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
 }
 .btn-primary:hover:not([disabled]),
 .settings-section .btn-primary:hover:not([disabled]) {
-  filter: brightness(1.08);
+  filter: brightness(1.07);
 }
 
 .btn-secondary,
 .settings-section .btn-secondary {
   background: var(--color-panel-2);
   color: var(--color-fg);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-soft);
 }
 .btn-secondary:hover:not([disabled]),
 .settings-section .btn-secondary:hover:not([disabled]) {
-  background: color-mix(in srgb, var(--color-accent) 12%, var(--color-panel-2));
+  background: var(--color-surface-hover);
   border-color: var(--color-border);
 }
 
@@ -440,38 +434,70 @@ dialog.app-confirm-dialog--anchored {
   color: var(--color-fg-muted);
   border: 1px solid transparent;
   padding: 4px 8px;
-  font-weight: 500;
+  min-height: 28px;
 }
 .btn-ghost:hover:not([disabled]) {
   color: var(--color-fg);
-  background: var(--color-panel-2);
+  background: var(--color-surface-hover);
+}
+.btn-ghost[disabled] {
+  background: transparent;
+  border-color: transparent;
 }
 
-.input {
+.btn-danger {
+  border: 1px solid color-mix(in oklab, var(--color-danger) 55%, var(--color-border-soft));
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+.btn-danger:hover:not([disabled]) {
+  background: color-mix(in oklab, var(--color-danger) 20%, var(--color-panel));
+  border-color: var(--color-danger);
+}
+.btn-danger:focus-visible {
+  outline: 2px solid var(--color-danger);
+  outline-offset: 2px;
+}
+
+.input,
+.select,
+.settings-section .input,
+.settings-section .select {
   width: 100%;
   background: var(--color-bg);
   color: var(--color-fg);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-soft);
   border-radius: var(--radius-sm);
-  padding: 8px 12px;
-  min-height: 40px;
+  padding: 6px 10px;
+  min-height: 32px;
   font: inherit;
-  font-size: var(--text-ui);
+  font-size: var(--text-compact);
   line-height: var(--leading-ui);
+  transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease, background-color var(--duration-fast) ease;
+}
+.input:hover:not(:disabled),
+.select:hover:not(:disabled),
+.settings-section .input:hover:not(:disabled),
+.settings-section .select:hover:not(:disabled) {
+  border-color: var(--color-border);
+}
+.input:focus,
+.select:focus,
+.settings-section .input:focus,
+.settings-section .select:focus {
   outline: none;
-  transition: border-color 180ms ease, box-shadow 180ms ease;
-}
-.input:focus {
   border-color: var(--color-accent);
-  box-shadow: 0 0 0 1px var(--color-accent-soft);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-accent) 22%, transparent);
 }
-.input::placeholder {
+.input::placeholder,
+.settings-section .input::placeholder {
   color: var(--color-fg-muted);
+  opacity: 0.78;
 }
 
 .panel {
   background: var(--color-panel);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-soft);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-panel);
 }
@@ -487,54 +513,59 @@ dialog.app-confirm-dialog--anchored {
   align-items: center;
   gap: var(--space-2);
   padding: 6px 10px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   color: var(--color-fg);
   cursor: pointer;
-  transition: background-color 180ms ease, color 180ms ease;
+  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 .list-item:hover {
-  background: var(--color-panel-2);
+  background: var(--color-surface-hover);
 }
 .list-item-active,
 .list-item[aria-selected="true"] {
-  background: color-mix(in srgb, var(--color-accent) 18%, var(--color-panel-2));
+  background: var(--color-surface-selected);
   color: var(--color-fg);
 }
 
 .kbd {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
   padding: 1px 5px;
   font-family: var(--font-mono);
   font-size: var(--text-meta);
-  line-height: 1.4;
+  line-height: 1.35;
   color: var(--color-fg-muted);
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  background: var(--color-bg-soft);
+  border: 1px solid var(--color-border-soft);
+  border-radius: var(--radius-xs);
+  box-shadow: inset 0 -1px 0 var(--color-border-soft);
 }
 
 .shell-nav-item {
-  display: block;
-  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
   font-family: var(--font-sans);
   line-height: var(--leading-ui);
   width: 100%;
   text-align: left;
-  padding: 8px 14px;
-  font-size: var(--text-ui);
-  color: var(--color-fg);
+  padding: 6px 10px;
+  font-size: var(--text-compact);
+  color: var(--color-fg-muted);
   background: transparent;
   border: none;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: background-color 180ms ease, color 180ms ease;
+  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 .shell-nav-item:hover {
   background: var(--color-surface-hover);
+  color: var(--color-fg);
 }
 .shell-nav-item:focus-visible {
-  outline: none;
-  box-shadow: var(--ring-focus);
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
 }
 .shell-nav-item.active {
   background: var(--color-surface-selected);
@@ -543,39 +574,43 @@ dialog.app-confirm-dialog--anchored {
 }
 
 .shell-section-title {
-  font-size: var(--text-compact);
+  font-size: var(--text-meta);
   font-weight: 600;
-  letter-spacing: 0.025em;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   color: var(--color-fg-muted);
 }
 
 .aerotab-logo {
   width: 24px;
   height: 24px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   object-fit: contain;
   flex-shrink: 0;
 }
 
 .menu-item,
 .ctx-item {
-  display: block;
-  min-height: 36px;
-  line-height: var(--leading-ui);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  line-height: 1.35;
   width: 100%;
   text-align: left;
-  padding: 6px 12px;
+  padding: 5px 10px;
   background: transparent;
   color: inherit;
   border: none;
+  border-radius: var(--radius-xs);
   cursor: pointer;
   font: inherit;
   font-size: var(--text-compact);
-  transition: background-color 180ms ease, color 180ms ease;
+  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 .menu-item:hover,
 .ctx-item:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-accent) 12%, var(--color-panel-2));
+  background: var(--color-surface-hover);
   color: var(--color-accent-text);
 }
 .menu-item--shortcut {
@@ -591,11 +626,16 @@ dialog.app-confirm-dialog--anchored {
 .ctx-item:disabled,
 .menu-item:disabled {
   color: var(--color-fg-disabled);
+  opacity: 0.6;
   cursor: not-allowed;
 }
 
 .tab-shell {
-  transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, opacity 180ms ease;
+  transition:
+    background-color var(--duration-fast) ease,
+    color var(--duration-fast) ease,
+    border-color var(--duration-fast) ease,
+    opacity var(--duration-fast) ease;
 }
 .tab-shell[aria-selected="true"] {
   box-shadow: inset 0 2px 0 var(--color-accent);
@@ -607,44 +647,267 @@ dialog.app-confirm-dialog--anchored {
 .toolbtn {
   display: inline-grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  min-width: 26px;
+  min-height: 26px;
   color: var(--color-fg-muted);
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: transparent;
   cursor: pointer;
-  transition: background-color 180ms ease, color 180ms ease;
+  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 .toolbtn:hover {
   color: var(--color-fg);
-  background: var(--color-panel-2);
+  background: var(--color-surface-hover);
 }
 .toolbtn:focus-visible {
-  outline: none;
-  box-shadow: var(--ring-focus);
-}
-
-/* Opt-in typography roles. Terminal surfaces intentionally do not use these. */
-.ui-page-title { margin: 0; font-size: var(--text-heading); line-height: 1.3; font-weight: 600; }
-.ui-section-title { margin: 0; font-size: var(--text-section); line-height: 1.4; font-weight: 600; }
-.ui-body { font-family: var(--font-sans); font-size: var(--text-ui); line-height: var(--leading-ui); }
-.ui-compact { font-family: var(--font-sans); font-size: var(--text-compact); line-height: var(--leading-ui); }
-.ui-metadata { font-size: var(--text-meta); line-height: var(--leading-ui); color: var(--color-fg-muted); }
-.ui-help { font-size: var(--text-compact); line-height: var(--leading-help); color: var(--color-fg-muted); overflow-wrap: anywhere; }
-
-.settings-section :is(button, input, select, textarea) { font-family: var(--font-sans); }
-.settings-section :is(.btn-primary, .btn-secondary, .input, .select):focus-visible {
   outline: 2px solid var(--color-focus-ring);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
-.settings-section .row { flex-wrap: wrap; row-gap: 10px; }
-.settings-section .row > :is(input:not([type="checkbox"]):not([type="radio"]), select) { min-width: 0; }
+
+/* ==========================================================================
+ * Shared Settings Primitives (scoped: never touch terminal grid descendants)
+ * ========================================================================== */
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  font-size: var(--text-ui);
+  line-height: var(--leading-ui);
+  overflow-wrap: anywhere;
+}
+.settings-section h2 {
+  font-size: var(--text-heading);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--color-fg);
+  margin: 0 0 2px 0;
+}
+.settings-section .section-h {
+  font-size: var(--text-meta);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-fg-muted);
+  margin: 12px 0 4px;
+}
+.settings-section .lbl {
+  display: block;
+  font-size: var(--text-compact);
+  font-weight: 500;
+  color: var(--color-fg-muted);
+  margin-top: 6px;
+  margin-bottom: 4px;
+}
+.settings-section .help {
+  font-size: var(--text-compact);
+  color: var(--color-fg-muted);
+  line-height: var(--leading-help);
+  margin-top: 4px;
+  max-width: 68ch;
+}
+.settings-section .row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  row-gap: 8px;
+  color: var(--color-fg);
+}
+.settings-section .row > :is(input:not([type="checkbox"]):not([type="radio"]), select) {
+  min-width: 0;
+}
+.settings-section :is(button, input, select, textarea) {
+  font-family: var(--font-sans);
+}
 .settings-section :is(.input, .select):disabled {
   color: var(--color-fg-disabled);
   background: var(--color-surface-disabled);
   cursor: not-allowed;
 }
+.settings-section .placeholder {
+  border: 1px dashed var(--color-border-soft);
+  border-radius: var(--radius-md);
+  padding: 20px;
+  text-align: center;
+  color: var(--color-fg-muted);
+  font-size: var(--text-compact);
+  background: var(--color-bg-soft);
+}
+
+/* ==========================================================================
+ * Shared Workspace Layout Primitives (Monitoring, Scripts, Network, Resources)
+ * ========================================================================== */
+
+.ws-shell {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-size: var(--text-compact);
+  overflow: hidden;
+}
+
+.ws-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  background: var(--color-panel);
+  border-bottom: 1px solid var(--color-border-soft);
+  flex-shrink: 0;
+}
+.ws-header-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ws-header h1,
+.ws-header h2 {
+  margin: 0;
+  font-size: var(--text-heading);
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--color-fg);
+}
+.ws-header p {
+  margin: 0;
+  font-size: var(--text-compact);
+  color: var(--color-fg-muted);
+  line-height: 1.4;
+}
+.ws-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ws-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  background: var(--color-bg-soft);
+  border-bottom: 1px solid var(--color-border-soft);
+  flex-shrink: 0;
+}
+
+.ws-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-compact);
+  line-height: 1.5;
+  border: 1px solid var(--color-border-soft);
+  background: var(--color-panel);
+  color: var(--color-fg);
+}
+.ws-banner--warn {
+  border-color: color-mix(in oklab, var(--color-warning) 45%, var(--color-border-soft));
+  background: color-mix(in oklab, var(--color-warning) 10%, var(--color-panel));
+}
+.ws-banner--danger {
+  border-color: color-mix(in oklab, var(--color-danger) 50%, var(--color-border-soft));
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+.ws-banner--accent {
+  border-color: color-mix(in oklab, var(--color-accent) 50%, var(--color-border-soft));
+  background: var(--color-accent-soft);
+}
+
+.ws-card {
+  border: 1px solid var(--color-border-soft);
+  border-radius: var(--radius-md);
+  background: var(--color-panel);
+  padding: 16px;
+}
+
+.ws-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 32px 20px;
+  color: var(--color-fg-muted);
+}
+.ws-empty h2,
+.ws-empty h3 {
+  margin: 0;
+  font-size: var(--text-section);
+  font-weight: 600;
+  color: var(--color-fg);
+}
+.ws-empty p {
+  margin: 0;
+  max-width: 44ch;
+  font-size: var(--text-compact);
+  line-height: 1.5;
+}
+
+.ws-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: var(--text-meta);
+  font-weight: 500;
+  line-height: 1.4;
+  border: 1px solid var(--color-border-soft);
+  background: var(--color-panel-2);
+  color: var(--color-fg-muted);
+}
+.ws-badge--live {
+  border-color: color-mix(in oklab, var(--color-success) 45%, var(--color-border-soft));
+  background: color-mix(in oklab, var(--color-success) 14%, var(--color-panel));
+  color: var(--color-success);
+}
+.ws-badge--danger {
+  border-color: color-mix(in oklab, var(--color-danger) 45%, var(--color-border-soft));
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+.ws-badge--accent {
+  border-color: color-mix(in oklab, var(--color-accent) 45%, var(--color-border-soft));
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+}
+
+/* Visual bell flash for terminal panes. */
+.bell-flash {
+  animation: bell-flash-kf 180ms ease-out;
+}
+@keyframes bell-flash-kf {
+  0%   { box-shadow: inset 0 0 0 9999px rgba(255,255,255,0); }
+  40%  { box-shadow: inset 0 0 0 9999px rgba(255,255,255,0.18); }
+  100% { box-shadow: inset 0 0 0 9999px rgba(255,255,255,0); }
+}
+
+/* Opt-in typography roles. Terminal surfaces intentionally do not use these. */
+.ui-page-title { margin: 0; font-size: var(--text-heading); line-height: 1.3; font-weight: 600; letter-spacing: -0.015em; }
+.ui-section-title { margin: 0; font-size: var(--text-section); line-height: 1.35; font-weight: 600; }
+.ui-body { font-family: var(--font-sans); font-size: var(--text-ui); line-height: var(--leading-ui); }
+.ui-compact { font-family: var(--font-sans); font-size: var(--text-compact); line-height: var(--leading-ui); }
+.ui-metadata { font-size: var(--text-meta); line-height: var(--leading-ui); color: var(--color-fg-muted); }
+.ui-help { font-size: var(--text-compact); line-height: var(--leading-help); color: var(--color-fg-muted); overflow-wrap: anywhere; }
 
 /* Profile visuals — tags, kind badges, group headers, icon picker */
 .profile-tag {
@@ -679,7 +942,7 @@ dialog.app-confirm-dialog--anchored {
   color: var(--profile-tone-fg, var(--color-fg-muted));
   font-size: var(--text-meta);
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   line-height: 1.2;
   padding: 1px 4px;
   font-family: var(--font-mono);
@@ -720,7 +983,7 @@ dialog.app-confirm-dialog--anchored {
   align-items: center;
   gap: 4px;
   padding: 6px 4px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--color-border-soft);
   background: var(--color-panel-2);
   color: var(--color-fg-muted);
@@ -728,7 +991,7 @@ dialog.app-confirm-dialog--anchored {
   line-height: 1.1;
   text-transform: lowercase;
   cursor: pointer;
-  transition: border-color 120ms ease, background 120ms ease;
+  transition: border-color var(--duration-fast) ease, background var(--duration-fast) ease;
 }
 .profile-icon-grid-btn:hover {
   border-color: var(--color-border);
@@ -736,12 +999,12 @@ dialog.app-confirm-dialog--anchored {
 }
 .profile-icon-grid-btn.selected {
   border-color: var(--profile-tone-border, var(--color-accent));
-  background: color-mix(in srgb, var(--profile-tone-bg, var(--color-accent-soft)) 80%, var(--color-panel-2));
+  background: color-mix(in oklab, var(--profile-tone-bg, var(--color-accent-soft)) 80%, var(--color-panel-2));
   color: var(--profile-tone-fg, var(--color-accent));
 }
 .profile-icon-grid-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--ring-focus);
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
 }
 
 .visually-hidden:where(:not(:focus-within, :active)) {
@@ -754,6 +1017,44 @@ dialog.app-confirm-dialog--anchored {
   padding: 0 !important;
   border: 0 !important;
   white-space: nowrap !important;
+}
+
+/* Forced Colors / Windows High Contrast Mode support */
+@media (forced-colors: active) {
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible,
+  .btn:focus-visible,
+  .btn-primary:focus-visible,
+  .btn-secondary:focus-visible,
+  .btn-ghost:focus-visible,
+  .shell-nav-item:focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
+  .tab-shell[aria-selected="true"],
+  .shell-nav-item.active,
+  .list-item-active {
+    border: 1px solid Highlight;
+    outline: 1px solid Highlight;
+  }
+  .panel,
+  dialog,
+  .ws-card,
+  .ws-banner {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* Touch / coarse pointer ergonomic target sizing */
+@media (pointer: coarse) {
+  .btn,
+  .btn-primary,
+  .btn-secondary,
+  .btn-danger,
+  .input,
+  .select,
+  .shell-nav-item {
+    min-height: 40px;
+  }
 }
 
 @media (max-width: 640px) {

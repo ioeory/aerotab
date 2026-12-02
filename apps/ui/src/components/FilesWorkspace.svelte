@@ -33,8 +33,13 @@
   const visible = $derived(tasks.filter(t => history ? !['queued', 'running', 'canceling'].includes(t.status) : ['queued', 'running', 'canceling'].includes(t.status)));
   const items = $derived(visible.map(t => ({ id: t.id, name: t.name, status: t.status === 'canceling' ? 'running' as const : t.status === 'interrupted' ? 'error' as const : t.status, percent: t.size ? Math.min(100, Math.round(t.transferred / t.size * 100)) : t.status === 'done' ? 100 : 0, summary: t.status === 'canceling' ? fileMessage('canceling') : t.status === 'interrupted' ? fileMessage('interrupted') : t.message ?? formatByteProgress(t.transferred, t.size), routeLabel: `${t.source.label ?? t.source.path} → ${t.destination.label ?? t.destination.path}` })));
 </script>
-<div class="files-workspace" data-aerotab-focus-zone="">
-  <header><h1>{fileMessage('title')}</h1><p>{fileMessage('partial')}</p></header>
+<div class="ws-shell files-workspace" data-aerotab-focus-zone="">
+  <header class="ws-header">
+    <div class="ws-header-text">
+      <h1>{fileMessage('title')}</h1>
+      <p>{fileMessage('partial')}</p>
+    </div>
+  </header>
   <div class="files-sides" bind:clientWidth={sidesWidth} style={`grid-template-columns:minmax(0,${sideRatio}fr) 5px minmax(0,${100-sideRatio}fr);`}>
     <FileWorkspaceSide {rpc} {profiles} tabs={layout.left} activeId={layout.activeLeft} label={fileMessage('left')} onAdd={() => change('left', 'add')} onActivate={id => change('left', 'activate', id)} onClose={id => change('left', 'close', id)} onChange={persist} {onError} />
     <Splitter unitsPerPixel={100/Math.max(1,sidesWidth)} value={sideRatio} min={15} max={85} label={fileMessage('title')} onChange={v=>sideRatio=v} storageKey="files.sides" />
@@ -42,15 +47,61 @@
   </div>
   <Splitter axis="y" value={queueHeight} min={100} max={500} sign={-1} label={fileMessage('title')} onChange={v=>queueHeight=v} storageKey="files.queue" />
   <section class="files-queue" style={`height:${queueHeight}px;max-height:65%;`}>
-    <div class="queue-switch"><button type="button" class="btn-secondary" aria-pressed={!history} onclick={() => { history = false; }}> {fileMessage('title')} · {tasks.filter(t => ['queued', 'running', 'canceling'].includes(t.status)).length}</button><button type="button" class="btn-secondary" aria-pressed={history} onclick={() => { history = true; }}>{tasks.filter(t => !['queued', 'running', 'canceling'].includes(t.status)).length} · {fileMessage('retry')}</button></div>
+    <div class="queue-switch">
+      <button type="button" class="queue-tab" aria-pressed={!history} onclick={() => { history = false; }}>{fileMessage('title')} · {tasks.filter(t => ['queued', 'running', 'canceling'].includes(t.status)).length}</button>
+      <button type="button" class="queue-tab" aria-pressed={history} onclick={() => { history = true; }}>{tasks.filter(t => !['queued', 'running', 'canceling'].includes(t.status)).length} · {fileMessage('retry')}</button>
+    </div>
     <SftpTransferQueue variant="full" queueView={history ? 'history' : 'active'} tasks={items} onCancel={id => service.queue.cancel(id)} onRetry={id => { if (!service.queue.retry(id)) onError(fileMessage('interrupted')); }} onCancelAll={() => { for (const task of tasks) service.queue.cancel(task.id); }} onClearFinished={() => service.queue.clearFinished()} onClearHistory={() => service.queue.clearFinished()} />
   </section>
 </div>
 <style>
-  .files-workspace { flex:1; width:100%; min-width:0; height:100%; display:flex; flex-direction:column; min-height:0; overflow:hidden; background:var(--color-bg); color:var(--color-fg); }
-  header { display:flex; gap:16px; padding:12px 16px; align-items:center; border-bottom:1px solid var(--color-border-soft); }
-  h1 { font-size:var(--text-section); font-weight:600; } p { color:var(--color-fg-muted); font-size:var(--text-compact); }
-  .files-sides { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); flex:1; min-height:0; gap:1px; background:var(--color-border-soft); }
-  .files-queue { flex-shrink:0; max-height:32%; min-height:140px; display:flex; flex-direction:column; overflow:hidden; }
-  .queue-switch { display:flex; gap:8px; padding:4px 12px; }
+  .files-sides {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    flex: 1;
+    min-height: 0;
+    gap: 1px;
+    background: var(--color-border-soft);
+  }
+  .files-queue {
+    flex-shrink: 0;
+    max-height: 32%;
+    min-height: 140px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--color-panel);
+    border-top: 1px solid var(--color-border-soft);
+  }
+  .queue-switch {
+    display: flex;
+    gap: 6px;
+    padding: 6px 12px;
+    background: var(--color-bg-soft);
+    border-bottom: 1px solid var(--color-border-soft);
+  }
+  .queue-tab {
+    min-height: 26px;
+    padding: 3px 10px;
+    border-radius: var(--radius-xs);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--color-fg-muted);
+    font: inherit;
+    font-size: var(--text-meta);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease, border-color var(--duration-fast) ease;
+  }
+  .queue-tab:hover {
+    background: var(--color-surface-hover);
+    color: var(--color-fg);
+  }
+  .queue-tab[aria-pressed='true'] {
+    background: var(--color-surface-selected);
+    border-color: color-mix(in oklab, var(--color-accent) 40%, var(--color-border-soft));
+    color: var(--color-accent-text);
+    font-weight: 600;
+  }
 </style>
