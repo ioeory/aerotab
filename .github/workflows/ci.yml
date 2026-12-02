@@ -334,6 +334,8 @@ jobs:
       - name: Build and push by digest
         id: build
         uses: docker/build-push-action@v6
+        env:
+          DOCKER_BUILD_NO_SUMMARY: "true"
         with:
           context: .
           file: ./Dockerfile
@@ -428,10 +430,16 @@ jobs:
         run: |
           echo "version=$(jq -r .version src-tauri/tauri.conf.json)" >> "$GITHUB_OUTPUT"
           echo "web_image=ghcr.io/$(echo "${GITHUB_REPOSITORY}-web" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
-      - name: Download all artifacts
+      - name: Download release artifacts (AeroTab)
         uses: actions/download-artifact@v4
         with:
           path: artifacts
+          pattern: AeroTab_*
+      - name: Download release artifacts (Arch)
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: aerotab-*
       - name: Prepare release files
         shell: bash
         run: |
@@ -441,7 +449,7 @@ jobs:
           shopt -s nullglob
           for dir in artifacts/*/; do
             base="$(basename "$dir")"
-            if [[ "$base" == web-image-digest-* ]]; then
+            if [[ "$base" == web-image-digest-* || "$base" == *.dockerbuild ]]; then
               continue
             fi
             cp -a "$dir"* release/
