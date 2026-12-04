@@ -44,11 +44,10 @@
   function snapshot() {
     return { schema: 1, phase, beats, maxLagMs: Math.round(maxLagMs), hidden: !!document.hidden,
       modalOverlay: document.body?.dataset.modalOverlay === 'true',
-      nativeOccluded: document.body?.dataset.nativeViewOccluded === 'true',
       dialogs: document.querySelectorAll('dialog[open]').length,
       tabLists: document.querySelectorAll('[data-aerotab-tab-list]').length,
       inert: document.querySelectorAll('[inert]').length,
-      blockers: document.querySelectorAll('[data-native-view-blocker], [data-aerotab-modal], [data-aerotab-menu-open]').length,
+      blockers: document.querySelectorAll('[data-aerotab-modal], [data-aerotab-menu-open]').length,
       counts: { ...counts }, events: events.map(event => ({ ...event })) };
   }
   // Independent export chord, installed before App's capture hotkey handler.

@@ -5,7 +5,6 @@
  */
 
 import { focusWebviewDesktop } from './desktopFocus';
-import { waitForNativeOsFocusHandoff } from './nativeFocusHandoff';
 
 const MODAL_FOCUS_DELAYS_MS = [0, 50, 120] as const;
 
@@ -73,9 +72,6 @@ export function scheduleModalFieldFocus(focus: () => void): void {
     return;
   }
   void (async () => {
-    // Native-gpu: wait for SetFocus(parent) from hide IPC, then force WebView2
-    // MoveFocus so a sibling HWND cannot keep keystrokes after the wait times out.
-    await waitForNativeOsFocusHandoff();
     if (!isModalOverlayActive()) return;
     await focusWebviewDesktop();
     const run = () => {

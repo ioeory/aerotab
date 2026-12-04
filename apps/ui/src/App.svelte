@@ -50,7 +50,6 @@
   import { dispatchFitAllPanes, dispatchFocusPane } from './lib/focusPane';
   import { isOverlayBlockingInput, shouldAutoFocusTerminal } from './lib/modalFocus';
   import { focusTrace, focusWebviewDesktop } from './lib/desktopFocus';
-  import { listenNativeEvent } from './lib/nativePasteBridge';
   import {
     getWebEventsStatus,
     invokeTauri,
@@ -59,7 +58,6 @@
     type WebEventsStatus,
   } from './lib/tauriBridge';
   import { syncAerotabOverlayMarker } from './lib/overlayMarker';
-  import { completeNativeFocusHandoff, expectNativeFocusHandoff } from './lib/nativeFocusHandoff';
   import { installPaneDragGlobalHandlers, subscribePanePointerDrop } from './lib/paneDrag';
   import { b64encode } from './lib/rpc';
   import { withRpcTimeout } from './lib/rpcTimeout';
@@ -97,9 +95,6 @@
   import { sidebarFocus } from './lib/sidebarFocus.svelte';
   import { sessionEndedGate } from './lib/sessionEndedGate.svelte';
   import { terminalUi } from './lib/terminalUi.svelte';
-  import { chooseTerminalView, type TerminalViewChoices } from './lib/terminalViewChoice';
-  import { NATIVE_VIEW_OCCLUSION_EVENT, type NativeViewCapabilities } from './lib/nativeViewHost';
-  import { tauriInvoke } from './lib/termgrid/tauriChannel';
   import {
     getSidebarProfileHandlers,
   } from './lib/sidebarProfileBridge';
@@ -321,41 +316,6 @@
     if (!id) return null;
     return terminalUi.bySession[id] ?? 'pending';
   });
-  let terminalViewChoices = $state<TerminalViewChoices>({});
-  let togglingTerminalFrontend = $state(false);
-  let terminalViewError = $state('');
-  let nativeSurfaceBlocked = $state(false);
-
-  /** Explicit active-pane view choice. No settings write and no xterm handoff. */
-  async function toggleTerminalFrontend() {
-    const id = activePane?.id;
-    const actual = terminalFrontendKind;
-    if (!id || !actual || actual === 'pending' || togglingTerminalFrontend) return;
-    togglingTerminalFrontend = true;
-    terminalViewError = '';
-    try {
-      const effective = actual === 'unavailable' ? terminalViewChoices[id] ?? 'native' : actual;
-      const next = await chooseTerminalView(terminalViewChoices, id, effective, async () => {
-        const invoke = tauriInvoke();
-        if (!invoke) throw new Error('native_surface_unavailable: Tauri bridge unavailable');
-        return await invoke('native_view_capabilities') as NativeViewCapabilities;
-      });
-      // The user may have changed active pane while capabilities were in flight.
-      if (!tabs.tabs.some(tab => tab.panes.some(pane => pane.id === id))) return;
-      terminalUi.beginRequest(id);
-      terminalViewChoices = { ...terminalViewChoices, [id]: next[id]! };
-      setStatus(i18n.t(next[id] === 'native-surface'
-        ? 'app.footer.terminalSwitchedNative' : 'app.footer.terminalSwitchedWebview'));
-    } catch (error) {
-      const e = error as { message?: string; code?: string };
-      terminalViewError = i18n.t('app.footer.terminalUnavailable', {
-        reason: e.message ?? e.code ?? String(error),
-      });
-      onError(terminalViewError);
-    } finally {
-      togglingTerminalFrontend = false;
-    }
-  }
 
   const broadcastTargets = $derived(broadcastTargetIds(activeTab));
 
@@ -979,10 +939,14 @@
     // arbitrarily long), land focus on the restored active pane.
     if (restored > 0) {
       let settled = false;
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      const obs = new MutationObserver(() => tryFocus());
       const tryFocus = () => {
         if (settled) return;
-        if (isOverlayBlockingInput()) return; // occlusion-clear event retries.
+        if (isOverlayBlockingInput()) return; // overlay observer retries when cleared.
         settled = true;
+        obs.disconnect();
+        if (timeout !== undefined) clearTimeout(timeout);
         // One-shot OS focus confirm: the guard's startup Focused(true) fired
         // before this listener existed and is deduped away on the Rust side,
         // so Win32 focus may still sit on the frame. desktop_focus_webview
@@ -990,15 +954,17 @@
         void focusWebviewDesktop().catch(() => {});
         requestAnimationFrame(() => focusActivePane());
         // Svelte effects (workspacePage -> sessions, pane mount) may not
-        // have flushed yet at occlusion-clear time; one delayed pass closes
+        // have flushed yet at overlay-clear time; one delayed pass closes
         // the race without re-running the whole chain.
         setTimeout(() => focusActivePane(), 150);
       };
-      const onOcclusion = (ev: Event) => {
-        if ((ev as CustomEvent<{ occluded?: boolean }>).detail?.occluded === false) tryFocus();
-      };
-      document.addEventListener(NATIVE_VIEW_OCCLUSION_EVENT, onOcclusion);
-      setTimeout(() => document.removeEventListener(NATIVE_VIEW_OCCLUSION_EVENT, onOcclusion), 10 * 60_000);
+      obs.observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['open', 'data-modal-overlay', 'data-aerotab-modal', 'data-aerotab-menu-open', 'data-aerotab-tab-list'],
+      });
+      timeout = setTimeout(() => obs.disconnect(), 10 * 60_000);
       tryFocus();
     }
   }
@@ -1937,9 +1903,8 @@
         document.querySelector('[data-aerotab-modal]') ? 'aerotab-modal' : '',
         document.querySelector('[data-aerotab-tab-list]') ? 'tab-list' : '',
         document.querySelector('[data-aerotab-menu-open]') ? 'menu-open' : '',
-        document.querySelector('[data-native-view-blocker]') ? 'native-blocker' : '',
       ].filter(Boolean).join(',') || 'none';
-      focusTrace(`window-focus=${value} hidden=${document.hidden} overlay=${isOverlayBlockingInput()}(${overlayWhy}) occluded=${document.body.dataset.nativeViewOccluded ?? '-'} activeEl=${document.activeElement?.tagName ?? '-'}`);
+      focusTrace(`window-focus=${value} hidden=${document.hidden} overlay=${isOverlayBlockingInput()}(${overlayWhy}) activeEl=${document.activeElement?.tagName ?? '-'}`);
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
       if (!value) return;
@@ -1951,7 +1916,7 @@
         retryTimer = 0;
         if (disposed || !focused) return;
         if (document.hidden || isOverlayBlockingInput()) {
-          focusTrace(`retry: blocked hidden=${document.hidden} overlay=${isOverlayBlockingInput()} occluded=${document.body.dataset.nativeViewOccluded ?? '-'} activeEl=${document.activeElement?.tagName ?? '-'}`);
+          focusTrace(`retry: blocked hidden=${document.hidden} overlay=${isOverlayBlockingInput()} activeEl=${document.activeElement?.tagName ?? '-'}`);
           return;
         }
         const tab2 = tabs.tabs.find(candidate => candidate.id === tabs.activeId);
@@ -1970,7 +1935,8 @@
         if (host && shouldAutoFocusTerminal(host)) focusActivePane();
       });
     };
-    void listenNativeEvent<boolean>('aerotab:window-focus', restore).then(stop => {
+    void listenTauriEvent<boolean>('aerotab:window-focus', restore, { kind: 'WebviewWindow', label: 'main' }).then(stop => {
+      if (!stop) return;
       if (disposed) stop();
       else unlisten = stop;
     }).catch(() => {});
@@ -2251,79 +2217,31 @@
       || sftpWindows.length > 0;
     if (overlayOpen) {
       document.body.dataset.modalOverlay = 'true';
-      // Same-tick marker: MutationObserver runs as a microtask, but native focus
-      // restore can race before that. Menus still rely on the observer path.
       syncAerotabOverlayMarker(true);
-      // Start OS focus handoff before ProfileSelector's input.focus() races.
-      // untrack: writing nativeSurfaceBlocked must not re-run this effect and
-      // complete the handoff before hide IPC has called SetFocus(parent).
-      untrack(() => {
-        expectNativeFocusHandoff();
-        if (!nativeSurfaceBlocked) {
-          nativeSurfaceBlocked = true;
-          document.body.dataset.nativeViewOccluded = 'true';
-          document.dispatchEvent(new CustomEvent(NATIVE_VIEW_OCCLUSION_EVENT, {
-            detail: { occluded: true },
-          }));
-        } else {
-          // Already occluded: hide IPC / SetFocus(parent) already ran.
-          completeNativeFocusHandoff();
-        }
-      });
       const active = document.activeElement;
       if (active instanceof HTMLElement && active.closest('.xterm, .terminal-surface')) {
         active.blur();
       }
     } else {
       delete document.body.dataset.modalOverlay;
-      // Same-tick clear: don't wait for MutationObserver to drop the marker,
-      // or canFocusSurface stays false and pane/terminal focus no-ops.
       syncAerotabOverlayMarker(false);
-      untrack(() => {
-        // The open path set nativeViewOccluded directly (bypassing the
-        // observer's `last` bookkeeping), so closing must clear it the same
-        // way: recompute blockers live instead of assuming the observer
-        // fires. Without this, globalOccluded stays true and every pane
-        // focus request no-ops after the modal closes (alt-tab back left
-        // focus stranded on whatever element was focused before leaving).
-        const blockedNow = isOverlayBlockingInput()
-          || !!document.querySelector('[data-native-view-blocker]');
-        nativeSurfaceBlocked = blockedNow;
-        document.body.dataset.nativeViewOccluded = String(blockedNow);
-        document.dispatchEvent(new CustomEvent(NATIVE_VIEW_OCCLUSION_EVENT, {
-          detail: { occluded: blockedNow },
-        }));
-      });
     }
   });
 
-  // Explicit blocker contract: data-native-view-blocker, data-aerotab-modal,
-  // data-aerotab-menu-open, data-aerotab-tab-list, or dialog[open].
-  // Mutation/effect dispatch precedes the next paint where possible, but IPC hide
-  // remains asynchronous: this is NOT an atomic native/modal presentation barrier.
+  // Sync overlay marker for data-aerotab-modal, data-aerotab-menu-open,
+  // data-aerotab-tab-list, and dialog[open] so focus guards see overlays promptly.
   onMount(() => {
-    let last: boolean | undefined;
     const sync = () => {
-      const blocked = isOverlayBlockingInput()
-        || !!document.querySelector('[data-native-view-blocker]');
-      syncAerotabOverlayMarker(blocked);
-      nativeSurfaceBlocked = blocked;
-      document.body.dataset.nativeViewOccluded = String(blocked);
-      if (blocked !== last) {
-        last = blocked;
-        document.dispatchEvent(new CustomEvent(NATIVE_VIEW_OCCLUSION_EVENT, {
-          detail: { occluded: blocked },
-        }));
-      }
+      syncAerotabOverlayMarker(isOverlayBlockingInput());
     };
     const observer = new MutationObserver(sync);
     observer.observe(document.body, {
       subtree: true, childList: true, attributes: true,
       attributeFilter: ['open', 'data-modal-overlay', 'data-aerotab-modal',
-        'data-aerotab-menu-open', 'data-aerotab-tab-list', 'data-native-view-blocker'],
+        'data-aerotab-menu-open', 'data-aerotab-tab-list'],
     });
     sync();
-    return () => { observer.disconnect(); delete document.body.dataset.nativeViewOccluded; syncAerotabOverlayMarker(false); };
+    return () => { observer.disconnect(); syncAerotabOverlayMarker(false); };
   });
 
   $effect(() => {
@@ -2377,7 +2295,7 @@
     mobileOpen={mobileNavOpen} onCloseMobile={() => { mobileNavOpen = false; }}
     onNavigate={navigateWorkspace} onToggle={() => { void setSidebarVisible(!sidebarVisible); }}
     onSettings={() => openSettings('application')} onAppearance={() => openSettings('appearance')} />
-  <div class="resource-host" class:workspace-hidden={workspacePage !== 'hosts'} data-native-view-blocker={workspacePage === 'hosts' ? '' : undefined}>
+  <div class="resource-host" class:workspace-hidden={workspacePage !== 'hosts'}>
     <div
       class="flex flex-col h-full min-w-0 flex-1"
     >
@@ -2396,11 +2314,11 @@
       />
     </div>
   </div>
-  <section class="resource-host" class:workspace-hidden={workspacePage !== 'files'} data-native-view-blocker={workspacePage === 'files' ? '' : undefined}>
+  <section class="resource-host" class:workspace-hidden={workspacePage !== 'files'}>
     <FilesWorkspace {rpc} profiles={savedProfiles} {onError} bind:this={filesWorkspace} />
   </section>
   {#if workspacePage !== 'hosts' && workspacePage !== 'sessions' && workspacePage !== 'files'}
-    <section class="resource-host" data-native-view-blocker="">
+    <section class="resource-host">
       {#if workspacePage === 'monitoring'}
         <MonitoringWorkspace {rpc} profiles={savedProfiles} {onError} />
       {:else if workspacePage === 'notes'}
@@ -2462,8 +2380,6 @@
                   {rpc}
                   {tab}
                   settingsRev={settingsRev}
-                  {terminalViewChoices}
-                  nativeSurfaceOccluded={nativeSurfaceBlocked}
                   onRetryProfile={retryProfilePane}
                   tabVisible={workspacePage === 'sessions' && tabs.activeId === tab.id}
                   broadcastEnabled={broadcastOn}
@@ -2609,24 +2525,12 @@
         </button>
       {/if}
       {#if terminalFrontendKind}
-        <button
-          type="button"
-          class="px-1.5 py-0.5 rounded text-[12px] shrink-0 font-sans cursor-pointer
-                 hover:opacity-90 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--color-accent)]
-                 {terminalFrontendKind === 'native-surface'
-                   ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
-                   : terminalFrontendKind === 'pending'
-                     ? 'bg-[var(--color-panel-2)] text-[var(--color-fg-muted)]'
-                     : 'bg-[var(--color-panel-2)] text-[var(--color-fg-muted)]'}"
-          title={i18n.t('app.footer.terminalFrontendToggle', { kind: terminalFrontendKind })}
-          aria-label={i18n.t('app.footer.terminalFrontendToggle', { kind: terminalFrontendKind })}
-          disabled={togglingTerminalFrontend || terminalFrontendKind === 'pending' || terminalFrontendKind.startsWith('xterm-')}
-          onclick={() => { void toggleTerminalFrontend(); }}
+        <span
+          class="px-1.5 py-0.5 rounded text-[12px] shrink-0 font-sans bg-[var(--color-panel-2)] text-[var(--color-fg-muted)]"
+          title={i18n.t('app.footer.terminalFrontendTitle', { kind: terminalFrontendKind })}
         >
-          {#if terminalFrontendKind === 'native-surface'}
+          {#if terminalFrontendKind === 'native'}
             {i18n.t('app.footer.terminalNative')}
-          {:else if terminalFrontendKind === 'native'}
-            {i18n.t('app.footer.terminalWebview')}
           {:else if terminalFrontendKind === 'pending'}
             {i18n.t('app.footer.terminalPending')}
           {:else if terminalFrontendKind === 'unavailable'}
@@ -2634,11 +2538,7 @@
           {:else}
             {i18n.t('app.footer.terminalXterm', { kind: terminalFrontendKind.replace('xterm-', '') })}
           {/if}
-          <span aria-hidden="true" class="ml-1">⇄</span>
-        </button>
-      {/if}
-      {#if terminalViewError}
-        <span role="alert" class="text-[var(--color-danger)] max-w-[360px] truncate" title={terminalViewError}>{terminalViewError}</span>
+        </span>
       {/if}
       {#if hostStatsEnabled && hostStatsStatus === 'ok' && hostStats}
         <span class="hidden lg:inline-flex items-center gap-2 truncate max-w-[520px]" title={hostStatsTitle(hostStats)}>

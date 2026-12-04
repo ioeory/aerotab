@@ -105,15 +105,13 @@
   import { scheduleTerminalFit } from '../lib/terminalFit';
   import { getTerminalSettings, invalidateTerminalSettingsCache } from '../lib/terminalSettingsCache';
   import { createTerminalSettingsReload } from '../lib/terminalRendererSwitch';
-  import { traceView, traceController } from '../lib/viewCausalTrace';
-  import { restoreRetainedSourceStatus, isBenignViewRace } from '../lib/nativeViewTransaction';
   import { spawnDetachedNativeTerminal } from '../lib/nativeTerminal';
   import {
     NativeTerminalController,
     type ThemeColors as NativeThemeColors,
   } from '../lib/termgrid';
   import NativeTerminalView from './NativeTerminalView.svelte';
-  import { preparePasteText } from '../lib/nativePasteBridge';
+  import { preparePasteText } from '../lib/terminalPaste';
   import { sessionEndedGate } from '../lib/sessionEndedGate.svelte';
   import { terminalUi, type TerminalFrontendKind } from '../lib/terminalUi.svelte';
   import { isDesktopRuntime } from '../lib/webCapabilities';
@@ -128,10 +126,6 @@
     tabVisible?: boolean;
     /** Bumped by parent whenever persisted settings change. */
     settingsRev?: number;
-    /** Explicit per-pane choice; `native` remains the legacy WebView shared-core view. */
-    rendererOverride?: 'native-surface' | 'native' | 'dom' | 'canvas' | 'webgl';
-    /** App must set this BEFORE opening WebView modals/popovers above OS surfaces. */
-    nativeSurfaceOccluded?: boolean;
     /** Invoked when the user clicks the pane's close button from inside (e.g. exited overlay). */
     onClosePane?: () => void;
     onActivate?: () => void;
@@ -153,8 +147,6 @@
     layoutVisible = true,
     tabVisible = true,
     settingsRev = 0,
-    rendererOverride,
-    nativeSurfaceOccluded = false,
     onClosePane,
     onActivate,
     onOpenSftp,
@@ -176,14 +168,12 @@
   let activeRenderer = $state<'dom' | 'canvas' | 'webgl'>('dom');
   /** When true, Rust VT engine + termgrid renderer replace xterm.js. */
   let useNative = $state(false);
-  let nativeBackend = $state<'webview' | 'native-surface'>('webview');
   /** True once onMount finished choosing a frontend (footer leaves "pending"). */
   let frontendReady = $state(false);
   let frontendError = $state(false);
   let switchingFrontend = false;
   let nativeCtl: NativeTerminalController | null = $state(null);
   let nativeView: NativeTerminalView | null = $state(null);
-  let nativeViewEpoch = $state(0);
   let nativeTheme: NativeThemeColors | undefined = $state(undefined);
   let nativeFontFamily = $state('JetBrains Mono, Menlo, monospace');
   let nativeFontSize = $state(15);
@@ -387,7 +377,6 @@
       sessionFontDelta += delta;
       nativeFontSize = Math.min(32, Math.max(8, nativeFontSize + delta));
       nativeCtl?.setFont({ size: nativeFontSize });
-      // nativeFontSize prop → NativeTerminalView $effect → hostAdapter.update(viewConfig).
       scheduleSafeFit();
       return;
     }
@@ -677,9 +666,7 @@
   }
 
   async function loadTermSettings() {
-    const cfg = await getTerminalSettings(() => loadTermSettingsFresh());
-    // Never put per-pane overrides in the globally shared settings cache/store.
-    return { ...cfg, renderer: rendererOverride ?? cfg.renderer };
+    return getTerminalSettings(() => loadTermSettingsFresh());
   }
 
   function applyTransferDetectionFromCfg(enabled: boolean) {
@@ -920,26 +907,6 @@
     else sendSessionInput(data, valid);
   }
 
-  async function nativeWriteBytes(bytes: Uint8Array, valid: () => boolean): Promise<void> {
-    // Valid UTF-8 key/IME data takes exactly the existing trzsz/text path.
-    // Legacy mouse bytes must not be decoded with replacement and re-encoded.
-    let text: string;
-    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-    catch {
-      if (transferFilter) throw new Error('Raw mouse input unavailable during terminal transfer');
-      await sendSessionInput(bytes, valid);
-      return;
-    }
-    if (!transferFilter) {
-      await sendSessionInput(text, valid);
-      return;
-    }
-    // trzsz may retain input internally and has no flush API. Never pretend
-    // that awaiting our writer also drains its private async protocol state.
-    nativeWriteInput(text, valid);
-    await sessionWriteChain;
-  }
-
   function onNativeRaw(bytes: Uint8Array): void {
     if (!transferFilter) {
       void nativeCtl?.feed(bytes);
@@ -979,8 +946,8 @@
     clearTransferNotice();
   }
 
-  async function applyRenderer(renderer: 'native-surface' | 'native' | 'dom' | 'canvas' | 'webgl') {
-    if (!term || renderer === 'native' || renderer === 'native-surface') return;
+  async function applyRenderer(renderer: 'native' | 'dom' | 'canvas' | 'webgl') {
+    if (!term || renderer === 'native') return;
     const target = isTranslucent() ? 'dom' : renderer;
     if (target === activeRenderer) return;
     try { rendererAddon?.dispose(); } catch { /* ignore renderer teardown */ }
@@ -1292,8 +1259,7 @@
 
   onMount(async () => {
     const cfg = await loadTermSettings();
-    if (cfg.renderer === 'native' || cfg.renderer === 'native-surface') {
-      nativeBackend = cfg.renderer === 'native-surface' ? 'native-surface' : 'webview';
+    if (cfg.renderer === 'native') {
       useNative = true;
       applyNativeCfg(cfg);
       applyTransferDetectionFromCfg(cfg.experimentalTransferDetection);
@@ -1369,9 +1335,8 @@
       : !frontendReady
       ? 'pending'
       : useNative
-        ? (nativeBackend === 'native-surface' ? 'native-surface' : 'native')
+        ? 'native'
         : (`xterm-${activeRenderer}` as TerminalFrontendKind);
-    traceView({ stage: 'pane.report', epoch: nativeViewEpoch, controller: traceController(nativeCtl), status: kind, cancelled: destroyed });
     if (finishEpoch !== undefined) terminalUi.finishRequest(session.id, finishEpoch, kind);
     else terminalUi.report(session.id, kind);
   }
@@ -1439,7 +1404,6 @@
       applyNativeCfg(cfg);
       applyTransferDetectionFromCfg(cfg.experimentalTransferDetection);
       await configureTransferFilter(cfg.experimentalTransferDetection);
-      nativeBackend = cfg.renderer === 'native-surface' ? 'native-surface' : 'webview';
       const ready = beginNativeReadiness();
       useNative = true;
       frontendReady = false;
@@ -1470,10 +1434,9 @@
       }
       const resumeTransfer = await suspendTransferFilterForViewSwitch();
       try {
-        // Release OS overlay first; only the explicit xterm handoff relinquishes the engine.
-        await nativeView?.release();
         // Must detach so session.poll can feed xterm (engine owns output while attached).
         await rpc.call('terminal.detach', { id: session.id });
+        await nativeCtl?.dispose();
         nativeCtl = null;
         useNative = false;
         frontendReady = false;
@@ -1503,14 +1466,6 @@
 
   function reloadSettingsLive() {
     return settingsReload.request().catch((error: unknown) => {
-      // A superseded view transaction is a designed race loss: the transaction
-      // rolled back, the retained renderer stayed interactive, and
-      // diagnostics.record already captured it. Re-raising here only produced
-      // a red status toast on renderer switches racing startup restore.
-      if (isBenignViewRace(error)) {
-        traceView({ stage: 'reload.superseded' });
-        return;
-      }
       onError?.(String(error));
     });
   }
@@ -1518,89 +1473,13 @@
   async function applyTermSettingsLive(cfg: Awaited<ReturnType<typeof loadTermSettings>>) {
     const request = terminalUi.requestEpoch(session.id);
     frontendRequest = request;
-    const wantNative = cfg.renderer === 'native' || cfg.renderer === 'native-surface';
+    const wantNative = cfg.renderer === 'native';
     if (wantNative !== useNative) {
       if (wantNative) await switchToNativeFrontend(cfg);
       else await switchToXtermFrontend(cfg);
       return;
     }
     if (useNative) {
-      const nextBackend = cfg.renderer === 'native-surface' ? 'native-surface' : 'webview';
-      if (nextBackend !== nativeBackend) {
-        const resumeTransfer = await suspendTransferFilterForViewSwitch();
-        try {
-          if (nativeBackend === 'webview' && nextBackend === 'native-surface' && nativeView) {
-            applyNativeCfg(cfg);
-            await tick(); // stage the requested font/theme, not the previous settings
-            const sourceView = nativeView;
-            const sourceController = nativeCtl;
-            const sourceEpoch = nativeViewEpoch;
-            let sourceClosing = false;
-            const onSourceClosing = (event: Event) => {
-              if ((event as CustomEvent<SessionsClosingDetail>).detail?.sessionIds?.includes(session.id)) {
-                sourceClosing = true; sourceView.cancelViewTransition();
-              }
-            };
-            document.addEventListener(SESSIONS_CLOSING, onSourceClosing);
-            traceView({ stage: 'pane.stage.begin', epoch: sourceEpoch, controller: traceController(sourceController) });
-            try {
-              await sourceView.stageNativeSurface(request ?? 0);
-              traceView({ stage: 'pane.stage.success', epoch: sourceEpoch, controller: traceController(sourceController) });
-            } catch (error) {
-              traceView({ stage: 'pane.stage.catch', epoch: sourceEpoch, controller: traceController(sourceController), cancelled: destroyed || sourceClosing });
-              // App marked pending before dispatching the requested override. A
-              // retained source needs its actual state re-reported after rollback,
-              // but an obsolete callback must not resurrect a closed/new view.
-              if (sourceController && nativeView === sourceView && useNative && nativeBackend === 'webview') {
-                restoreRetainedSourceStatus({
-                  source: sourceController, generation: sourceEpoch,
-                  current: () => ({ source: nativeCtl, generation: nativeViewEpoch,
-                    ready: frontendReady && !frontendError && sourceView.isRetainedWebviewReady(sourceController),
-                    closed: destroyed || exited || sourceClosing }),
-                  report: () => reportFrontendKind(request),
-                });
-              }
-              throw error; // preserve the original diagnostic
-            } finally {
-              document.removeEventListener(SESSIONS_CLOSING, onSourceClosing);
-            }
-            nativeBackend = nextBackend;
-            reportFrontendKind(request);
-            return;
-          }
-          if (nativeBackend === 'native-surface' && nextBackend === 'webview' && nativeView && nativeCtl) {
-            const sourceView = nativeView, sourceController = nativeCtl, sourceEpoch = nativeViewEpoch;
-            let closing = false;
-            const cancel = (event: Event) => {
-              if ((event as CustomEvent<SessionsClosingDetail>).detail?.sessionIds?.includes(session.id)) {
-                closing = true; sourceView.cancelViewTransition();
-              }
-            };
-            document.addEventListener(SESSIONS_CLOSING, cancel);
-            applyNativeCfg(cfg);
-            await tick();
-            try { await sourceView.stageWebviewSurface(request ?? 0); }
-            catch (error) {
-              restoreRetainedSourceStatus({ source: sourceController, generation: sourceEpoch,
-                current: () => ({ source: nativeCtl, generation: nativeViewEpoch,
-                  ready: sourceView.isRetainedNativeReady(sourceController), closed: destroyed || exited || closing }),
-                report: () => reportFrontendKind(request) });
-              throw error;
-            } finally { document.removeEventListener(SESSIONS_CLOSING, cancel); }
-            nativeBackend = nextBackend;
-            reportFrontendKind(request);
-            return;
-          }
-          await nativeView?.release();
-          nativeCtl = null;
-          frontendReady = false;
-          frontendError = false;
-          nativeBackend = nextBackend;
-          nativeViewEpoch++;
-        } finally {
-          await resumeTransfer();
-        }
-      }
       applyNativeCfg(cfg);
       nativeCtl?.setFont({
         family: nativeFontFamily,
@@ -1644,7 +1523,6 @@
 
   $effect(() => {
     void settingsRev;
-    void rendererOverride;
     if (useNative) {
       void reloadSettingsLive();
       return;
@@ -1756,7 +1634,6 @@
     void updateLastCommandAvailability();
   }
   const aiText = $derived(aiTroubleshootMessages[i18n.resolvedLocale]);
-  const showNativeAiMenu = $derived(!!onAiTroubleshoot && useNative && nativeBackend === 'native-surface');
   const canTrackLastCommand = $derived(!!onAiTroubleshoot && canOpenExternalNative && !exited);
   let captureId = $state<string>();
   let capturePending = $state(false);
@@ -1863,16 +1740,14 @@
     if (!text) return;
     await pasteText(text);
   }
-  async function pasteText(raw: string, nativeValid?: () => Promise<boolean>) {
-    const pasteSession = session.id;
+  async function pasteText(raw: string) {
     const text = await preparePasteText(raw, {
       trim: pasteTrimWhitespace, flatten: pasteFlattenNewlines, warn: pasteMultilineWarn,
       confirm: (count) => appConfirm(i18n.t('terminal.pasteConfirm', { count })),
-    }, nativeValid ? async () => !exited && session.id === pasteSession && await nativeValid() : undefined);
+    });
     if (text === null) return;
     if (useNative) {
-      if (nativeValid) await nativeCtl?.pasteFromNative(text, nativeValid);
-      else await nativeCtl?.paste(text);
+      await nativeCtl?.paste(text);
       return;
     }
     // xterm.paste normalizes newlines; the bypass path must do the same so
@@ -2054,8 +1929,7 @@
     resolveNativeReady?.();
     resolveNativeReady = null;
     rejectNativeReady = null;
-    // OS surface focuses after its latest geometry/show update; do not duplicate that IPC here.
-    if (nativeBackend === 'webview' && active && !exited && !nativeSurfaceOccluded && !searchOpen && !menuOpen) nativeView?.focus();
+    if (active && !exited && !searchOpen && !menuOpen) nativeView?.focus();
   }
 
   function onNativeExit() {
@@ -2063,37 +1937,24 @@
   }
 </script>
 
-{#if showNativeAiMenu}
-  <div class="flex h-6 justify-end border-b border-[var(--color-border-soft)] bg-[var(--color-panel)]">
-    <button type="button" class="btn-ghost px-2 py-0.5 text-xs" aria-haspopup="menu" aria-expanded={menuOpen}
-      disabled={!active}
-      onclick={event => {
-        const anchor = event.currentTarget.getBoundingClientRect();
-        void openTerminalMenu(anchor.right - 200, anchor.bottom);
-      }}>{aiText.title}</button>
-  </div>
-{/if}
 {#if useNative}
   <div
     bind:this={nativeHost}
     role="application"
     data-aerotab-context-menu=""
-    class="terminal-surface terminal-host w-full min-h-0 min-w-0 relative overflow-hidden
-           {showNativeAiMenu ? 'h-[calc(100%-1.5rem)]' : 'h-full'}
-           {active ? '' : 'opacity-[0.92]'}
-           {active || nativeBackend !== 'native-surface' ? '' : 'pointer-events-none'}"
+    class="terminal-surface terminal-host h-full w-full min-h-0 min-w-0 relative overflow-hidden
+           {active ? '' : 'opacity-[0.92]'}"
     oncontextmenu={onContextMenu}
     onpointerup={onPointerUp}
     ondragover={onTransferDragOver}
     ondrop={onTransferDrop}
   >
-    {#key `${session.id}:${nativeViewEpoch}`}
+    {#key session.id}
     <NativeTerminalView
       bind:this={nativeView}
-      backend={nativeBackend}
       {onActivate}
       {active}
-      occluded={nativeSurfaceOccluded || searchOpen || menuOpen || (exited && active) || !!transferNotice}
+      occluded={searchOpen || menuOpen || (exited && active) || !!transferNotice}
       {rpc}
       sessionId={session.id}
       fontFamily={nativeFontFamily}
@@ -2111,8 +1972,6 @@
       linkModifier={linkModifier}
       copyOnSelect={copyOnSelect}
       writeInput={nativeWriteInput}
-      writeNativeBytes={nativeWriteBytes}
-      onNativePaste={pasteText}
       visible={tabVisible && layoutVisible}
       onBell={triggerBell}
       onExit={onNativeExit}
@@ -2120,13 +1979,6 @@
       onRaw={onNativeRaw}
       onTrzszDetected={onNativeTrzszDetected}
       onZmodemHint={onNativeZmodemHint}
-      onRecovered={(ctl, backend, request) => {
-        if (destroyed || exited || ctl !== nativeCtl || !nativeView || nativeBackend !== backend) return;
-        const ready = backend === 'native-surface' ? nativeView.isRetainedNativeReady(ctl) : nativeView.isRetainedWebviewReady(ctl);
-        if (!ready) return;
-        frontendError = false; frontendReady = true;
-        reportFrontendKind(request || undefined);
-      }}
       onReady={onNativeReady}
       onError={onNativeError}
     />

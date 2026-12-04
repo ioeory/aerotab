@@ -66,32 +66,33 @@ async function fixture() {
   // listeners, selection and key/IME encoding execute the production controller.
   ctl.schedulePaint = () => {};
   ctl.bindInput();
-  globalThis.__webviewFocusFixture = { ctl, frames };
+  globalThis.__webviewFocusFixture = { ctl, frames, canvas, input, shell };
   const source = `
 import { tick, untrack, flushSync } from ${JSON.stringify(client)};
 import { effect_root } from ${JSON.stringify(internal)};
-const controller = globalThis.__webviewFocusFixture.ctl;
+const { ctl: controller, canvas, input, shell } = globalThis.__webviewFocusFixture;
 let selected = $state(false), active = $derived(selected), visible = $state(true);
-let occluded = $state(false), globalOccluded = false, disposed = false;
-let surfaceError = '', ackRecovering = false, rollbackPending = false;
-let backend = 'webview', committedWebview = false, committedNative = false;
-let hostAdapter = null, surfaceReady = false, requestSurfaceFocus = null;
+let occluded = $state(false), disposed = false, exited = false;
+let surfaceError = '';
 let desktopFocusRequest = 0;
 const focusWebviewDesktop = () => globalThis.__webviewFocusFixture.desktopFocus?.() ?? Promise.resolve();
 const fail = error => { throw error; };
-${section(view, '  function canTakeFocus(', '  /** Commit this request')}
-${section(view, '  export function focus(', '  /** Await OS view detach')}
+const surface = canvas;
+const shouldAutoFocusTerminal = () => active && !occluded;
+const activeTerminalHost = () => canvas;
+const focusExitedOverlay = () => {};
+${section(view, '  function canTakeFocus(', '  export function getController(')}
+${section(view, '  export function focus(', '  onMount(() => {')}
 ${section(fit, 'const FIT_DELAY_MS', '/** Refit all listed')}
 const nativeView = { focus }, useNative = true, searchOpen = false, term = null, host = null;
 const tabs = { clearActivity() {}, focusPane() { selected = true; } };
 const tab = { id: 'tab' }, session = { id: 'target' };
-const nativeActivationRouter = { invalidate() {} };
 const dispatchFocusPane = () => { void focus({ force: true }); };
 const safeFit = () => {}, focusTerminalAuto = () => {};
 ${section(grid, '  function focusPane(', '  function closePane(')}
 ${section(pane, '  let wasActive = false;', '  async function teardownXtermInstance()').replace('  $effect(() => {', '  const stopActivation = effect_root(() => { $effect(() => {').replace('\n  });', '\n  }); });')}
 const stopBlur = effect_root(() => {
-${section(view, '  let occlusionFocusArmed = false;', '  $effect(() => {\n    void theme;')}
+${section(view, '  let occlusionFocusArmed = false;', '  $effect(() => {\n    if (theme)')}
 });
 flushSync();
 export { tick, flushSync };

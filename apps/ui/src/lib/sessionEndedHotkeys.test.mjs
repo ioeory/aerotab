@@ -96,5 +96,5 @@ test('TerminalPane focuses activeTerminalHost on exit and guards duplicate exite
   assert.match(pane, /function activeTerminalHost\(\): HTMLDivElement \| null/);
   assert.match(pane, /shouldAutoFocusTerminal\(activeTerminalHost\(\)\)/);
   assert.match(pane, /if \(ev\.defaultPrevented \|\| !exited \|\| !active\) return;/);
-  assert.match(pane, /nativeBackend === 'webview' && active && !exited && !nativeSurfaceOccluded/);
+  assert.match(pane, /if \(active && !exited && !searchOpen && !menuOpen\) nativeView\?\.focus\(\);/);
 });

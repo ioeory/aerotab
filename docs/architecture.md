@@ -57,9 +57,9 @@ PTY spawning (via `portable-pty`), resize handling, and the native engine
 Tauri Channel to `apps/ui` termgrid. Default UI path is native; xterm.js
 (`terminal.renderer = canvas|webgl|dom`) remains as fallback.
 
-The legacy renderer value `native` means the **WebView shared-core termgrid**, not an OS GPU surface. A per-pane `native-surface` choice uses `NativeTerminalView` / `nativeViewHost` to attach a native GPU view to the shared engine. View handoffs retain the source until the destination is ready; generation / revision checks guard stale work and preserve the source on failure. Overlay occlusion and floating Workbench panels can require a WebView fallback. Wayland native embedding remains unsupported.
+The default renderer value `native` runs the **WebView shared-core `termgrid`** (`WebGL + GlyphAtlas`, with `Canvas2D` fallback for `<100%` opacity / ligatures / software WebGL). `xterm.js` (`dom` / `canvas` / `webgl`) remains selectable as a fallback (and Windows `<100%` translucent windows automatically use `xterm-dom` with `allowTransparency`). Wayland external terminal embedding remains unsupported (use detached external terminal).
 
-Geometry uses measured host sizes and bounded fit / draw diagnostics to avoid scrollbar-induced resize loops, including fractional shell zoom dimensions. Terminal selection uses pointer capture; splitter gestures handle cancellation / capture loss. These implementation paths and automated regressions do not establish that native-surface dragging has been manually validated on every platform.
+Geometry uses measured host sizes and bounded fit / draw diagnostics to avoid scrollbar-induced resize loops, including fractional shell zoom dimensions. Terminal selection uses pointer capture; splitter gestures handle cancellation / capture loss.
 
 ### Frontend shell and context
 

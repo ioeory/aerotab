@@ -14,7 +14,7 @@ Bump the version in three places, in this order:
 
 For **v0.3.0**, use `0.3.0` consistently in these files, the workspace package entries in `Cargo.lock`, frontend root-package metadata in `apps/ui/package-lock.json`, and the footer `buildId` in `apps/ui/src/App.svelte`. Do not blanket-replace matching dependency versions in lockfiles. Check any version-specific artifact paths in `.github/workflows/ci.yml` as well.
 
-The release includes the Workbench / PrimaryNav shell, AI providers and visible-terminal permissions, opt-in Notes sync, S3-compatible / Drive app-data backends and protocol-3 setup, MCP batch / context tools, and terminal view / geometry diagnostics. These are implementation scope, not a statement that every provider, native-surface drag path, or Windows Sandbox smoke has been manually validated.
+The release includes the Workbench / PrimaryNav shell, AI providers and visible-terminal permissions, opt-in Notes sync, S3-compatible / Drive app-data backends and protocol-3 setup, MCP batch / context tools, and terminal view / geometry diagnostics. These are implementation scope, not a statement that every provider or Windows Sandbox smoke has been manually validated.
 
 Tag the release commit `vX.Y.Z`. The updater feed (`latest.json`) MUST be
 regenerated for every tagged release — see §4.

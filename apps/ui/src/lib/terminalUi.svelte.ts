@@ -3,9 +3,7 @@
  * TerminalPane reports the renderer that actually mounted for each session.
  */
 
-import { traceView } from './viewCausalTrace';
-
-export type TerminalFrontendKind = 'native-surface' | 'native' | 'xterm-canvas' | 'xterm-webgl' | 'xterm-dom' | 'pending' | 'unavailable';
+export type TerminalFrontendKind = 'native' | 'xterm-canvas' | 'xterm-webgl' | 'xterm-dom' | 'pending' | 'unavailable';
 
 class TerminalUiStore {
   /** sessionId → actual mounted frontend */
@@ -38,7 +36,6 @@ class TerminalUiStore {
   }
 
   private publish(sessionId: string, kind: TerminalFrontendKind) {
-    traceView({ stage: 'store.report', status: kind });
     if (this.bySession[sessionId] === kind) return;
     this.bySession = { ...this.bySession, [sessionId]: kind };
     this.revision += 1;

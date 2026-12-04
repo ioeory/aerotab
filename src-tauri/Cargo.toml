@@ -79,9 +79,6 @@ tauri-build = { version = "2", optional = true , features = [] }
 wat = "1"
 
 [target.'cfg(windows)'.dependencies]
-wgpu = { version = "=30.0.0", optional = true, default-features = false, features = ["std", "dx12", "wgsl"] }
-glyphon = { version = "=0.12.0", optional = true }
-pollster = { version = "0.4", optional = true }
 # Raw FFI (no trait bounds ⇒ immune to the `windows` crate version split between
 # our 0.58 and tauri's newer windows-core). The focus guard subclass in
 # aerotab-app uses this.
@@ -96,22 +93,6 @@ windows = { version = "0.58", features = [
   "Win32_System_Threading",
 ] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
-# crates.io objc2 bindings and wgpu Metal backend; no external Apple SDK vendoring.
-objc2 = { version = "0.6", optional = true }
-objc2-foundation = { version = "0.3", optional = true }
-objc2-app-kit = { version = "0.3", optional = true }
-wgpu = { version = "=30.0.0", optional = true, default-features = false, features = ["std", "metal", "wgsl"] }
-glyphon = { version = "=0.12.0", optional = true }
-pollster = { version = "0.4", optional = true }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "0.13", features = ["allow-unsafe-code"] }
-gtk = { version = "0.18.2", optional = true }
-glib = { version = "0.18.5", optional = true }
-glow = { version = "0.17.0", optional = true }
-webkit2gtk = { version = "2.0.2", features = ["v2_40"], optional = true }
-
 [features]
 default = ["desktop"]
 # Enables the Tauri 2 desktop runtime + the `aerotab-app` binary.
@@ -122,5 +103,3 @@ serial = []
 sync = []
 plugins = []
 native-embed = []
-# Opt-in GTK native view. Unsupported platforms return an explicit error.
-native-view = ["desktop", "tauri/unstable", "dep:gtk", "dep:glib", "dep:glow", "dep:webkit2gtk", "dep:wgpu", "dep:glyphon", "dep:pollster", "dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit"]

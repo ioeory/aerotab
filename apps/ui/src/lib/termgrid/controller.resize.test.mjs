@@ -156,41 +156,17 @@ test('failed resize is reported and identical geometry is retryable without an a
   } finally { console.warn = warn; }
 });
 
-test('disposed or native-owned view never dispatches a queued WebView resize', async () => {
-  for (const retired of ['disposed', 'native']) {
-    const f = fixture(); let finish;
-    f.ctl.rpc = { call: (method, params) => {
-      f.calls.push({ method, params });
-      return new Promise(resolve => { finish = resolve; });
-    } };
-    f.ctl.fit();
-    f.host.clientWidth = 450; f.ctl.fit();
-    if (retired === 'disposed') f.ctl.disposed = true;
-    else f.ctl.opts.nativeSurface = true;
-    finish(); await flush();
-    assert.equal(f.calls.length, 1);
-  }
-});
-
-test('native handoff waits for pending WebView engine/PTY resize completion', async () => {
+test('disposed view never dispatches a queued WebView resize', async () => {
   const f = fixture(); let finish;
-  f.ctl.rpc = { call: () => new Promise(resolve => { finish = resolve; }) };
+  f.ctl.rpc = { call: (method, params) => {
+    f.calls.push({ method, params });
+    return new Promise(resolve => { finish = resolve; });
+  } };
   f.ctl.fit();
-  let drained = false;
-  const handoff = f.ctl.quiesceWebviewInput().then(() => { drained = true; });
-  await flush(); assert.equal(drained, false);
-  finish(); await handoff; assert.equal(drained, true);
-});
-
-test('return from native ownership reapplies geometry even when it matches old WebView size', async () => {
-  const f = fixture();
-  f.ctl.fit(); await flush();
-  f.ctl.opts.nativeSurface = true;
-  f.ctl.stagingWebview = true;
-  f.ctl.observeResize = () => {};
-  f.ctl.commitWebviewSurface(); await flush();
-  assert.equal(f.calls.filter(c => c.method === 'terminal.resize').length, 2,
-    'native owner may have changed engine size since the old WebView acknowledgement');
+  f.host.clientWidth = 450; f.ctl.fit();
+  f.ctl.disposed = true;
+  finish(); await flush();
+  assert.equal(f.calls.length, 1);
 });
 
 test('stationary fractional-DPR host across 1920 has no canvas-to-fit feedback or width cap', async () => {

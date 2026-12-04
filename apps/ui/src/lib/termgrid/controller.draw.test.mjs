@@ -15,17 +15,6 @@ function fixture({drawError=false,late=false,onDrawReceipt}={}){
  return {ctl,calls,draw:()=>cb?.(),draws:()=>draws,finish:()=>complete?.()};
 }
 const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
-test('source accepted writes drain once, paused input replays once on rollback',async()=>{
- const f=fixture();const writes=[];let finish;
- f.ctl.setWriteInput(async data=>{writes.push(data);if(data==='first')await new Promise(r=>finish=r);});
- const first=f.ctl.writePty('first');let drained=false;const drain=f.ctl.quiesceWebviewInput().then(()=>drained=true);
- const pending=f.ctl.writePty('pending');await flush();assert.equal(drained,false);assert.deepEqual(writes,['first']);
- finish();await first;await drain;f.ctl.resumeWebviewInput();await pending;assert.deepEqual(writes,['first','pending']);await f.ctl.dispose();
-});
-test('commit keeps same frame owner, replays pending once, never attaches/detaches core',async()=>{
- const f=fixture();const writes=[];f.ctl.setWriteInput(async d=>{writes.push(d);});await f.ctl.quiesceWebviewInput();const pending=f.ctl.writePty('pending');f.ctl.commitNativeSurface();await pending;
- assert.deepEqual(writes,['pending']);assert.equal(f.ctl.opts.nativeSurface,true);assert.equal(f.calls.length,0);await f.ctl.dispose();
-});
 test('successful exact draw emits frozen metadata only; throwing observer cannot reject readiness',async()=>{
  const receipts=[];const f=fixture({onDrawReceipt:r=>{receipts.push(r);assert.equal(Object.isFrozen(r),true);throw Error('observer failed');}});
  const wait=f.ctl.waitForDraw();await flush();assert.equal(receipts.length,0);f.draw();await wait;

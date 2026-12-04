@@ -138,14 +138,13 @@ test('terminal first click, AI copy, local draft resume, and evidence comparison
       await evaluate('focusProbe.release()');await pause(180);
     }
     // Guardrails exercise the mounted handler, not a copy of its predicate.
-    // Direct targets: nonterminal/connecting backgrounds, native-surface,
-    // right mouse, interactive descendants and pane drag chrome stay untouched.
-    for(const variant of ['button','input','drag','native-surface','missing-terminal','secondary']){
+    // Direct targets: nonterminal/connecting backgrounds, right mouse,
+    // interactive descendants and pane drag chrome stay untouched.
+    for(const variant of ['button','input','drag','missing-terminal','secondary']){
       const state=await evaluate(`(()=>{
         const shell=document.querySelector('[data-pane-drop-pane="focus-b"]');
         const terminal=shell.querySelector('[data-terminal-view-backend]');
         let target=shell, child;
-        if(${JSON.stringify(variant)}==='native-surface')terminal.dataset.terminalViewBackend='native-surface';
         if(${JSON.stringify(variant)}==='missing-terminal')terminal.removeAttribute('data-terminal-view-backend');
         if(['button','input','drag'].includes(${JSON.stringify(variant)})){
           child=document.createElement(${JSON.stringify(variant)}==='input'?'input':${JSON.stringify(variant)}==='button'?'button':'div');

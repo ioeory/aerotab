@@ -1,8 +1,6 @@
 <script lang="ts">
   import { GripVertical, Maximize2, Minimize2, X } from '@lucide/svelte';
   import { onDestroy, onMount, tick } from 'svelte';
-  import { nativeActivationRouter } from '../lib/nativeActivation';
-  import { registerPaneLayoutBarrier } from '../lib/paneLayoutBarrier';
   import PaneNodeView from './PaneNodeView.svelte';
   import TerminalPane from './TerminalPane.svelte';
   import { tabs, type Tab } from '../lib/tabs.svelte';
@@ -35,8 +33,6 @@
     rpc: RpcClient;
     tab: Tab;
     settingsRev: number;
-    terminalViewChoices?: import('../lib/terminalViewChoice').TerminalViewChoices;
-    nativeSurfaceOccluded?: boolean;
     onRetryProfile?: (pane: import('../lib/types').SessionMeta) => void;
     onOpenSftp?: () => void;
     onSplitRight?: () => void;
@@ -52,8 +48,6 @@
     rpc,
     tab,
     settingsRev,
-    terminalViewChoices = {},
-    nativeSurfaceOccluded = false,
     onRetryProfile,
     onOpenSftp,
     onSplitRight,
@@ -136,17 +130,6 @@
 
   onMount(() => {
     installPaneDragGlobalHandlers();
-    const unregisterLayout = gridEl ? registerPaneLayoutBarrier(gridEl, async source => {
-      const pane = (source as HTMLElement).closest<HTMLElement>('[data-pane-drop-pane]');
-      const id = pane?.dataset.paneDropPane;
-      const slot = id && gridEl?.querySelector<HTMLElement>(`[data-pane-slot="${CSS.escape(id)}"]`);
-      if (!pane || !id || !slot || !gridEl?.contains(pane)) throw new Error('pane layout owner unavailable');
-      syncPaneBoxes(id); // Update only the requested pane, not every pane on every frame.
-      await tick(); // Explicit Svelte cache -> DOM commit, not an arbitrary paint delay.
-      // WebView2 may need a frame after style commit before getBoundingClientRect matches.
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      return { pane: pane.getBoundingClientRect(), slot: slot.getBoundingClientRect() };
-    }) : () => {};
     const unsubHit = subscribePaneDragHit(() => {
       dragHit = getPaneDragHit();
     });
@@ -156,7 +139,6 @@
     window.addEventListener('resize', onWin);
     scheduleSync();
     return () => {
-      unregisterLayout();
       unsubHit();
       window.removeEventListener('resize', onWin);
     };
@@ -169,7 +151,6 @@
   });
 
   function focusPane(sessionId: string) {
-    nativeActivationRouter.invalidate();
     tabs.focusPane(tab.id, sessionId);
     requestAnimationFrame(() => dispatchFocusPane(sessionId));
   }
@@ -221,7 +202,7 @@
         // meant for the terminal — whether it hit the shell (legacy
         // pointer-events:none) or the canvas/host — must not let the shell's
         // mousedown default steal IME focus after activation.
-        // Leave buttons, inputs, drag chrome and native-surface alone.
+        // Leave buttons, inputs, and drag chrome alone.
         if (event.button !== 0) return;
         if (!event.currentTarget.querySelector('.terminal-host [data-terminal-view-backend="webview"]')) return;
         const target = event.target;
@@ -289,12 +270,9 @@
           active={focused && tabVisible}
           onActivate={() => {
             if (!tabVisible || hidden) return;
-            nativeActivationRouter.invalidate();
             tabs.focusPane(tab.id, pane.id);
             requestAnimationFrame(() => dispatchFocusPane(pane.id));
           }}
-          rendererOverride={terminalViewChoices[pane.id]}
-          {nativeSurfaceOccluded}
           layoutVisible={!hidden}
           {tabVisible}
           {settingsRev}

@@ -45,7 +45,7 @@ test('window reactivation restores current pane with overlay/input guards and cl
   // flicker) and can deadlock the UI thread. The retry must go through IPC.
   const handler = backend.slice(backend.indexOf('.on_window_event('), backend.indexOf('.on_menu_event('));
   assert.doesNotMatch(handler, /set_focus\(\)/, 'on_window_event must not issue synchronous MoveFocus');
-  assert.match(app, /listenNativeEvent<boolean>\('aerotab:window-focus', restore\)/);
+  assert.match(app, /listenTauriEvent<boolean>\('aerotab:window-focus', restore/);
   assert.match(app, /!focused \|\| document.hidden \|\| isOverlayBlockingInput\(\)/);
   assert.match(app, /host && shouldAutoFocusTerminal\(host\)/);
   const command = backend.slice(backend.indexOf('fn desktop_focus_webview('), backend.indexOf('/// Convert a DOM rect'));
@@ -53,8 +53,8 @@ test('window reactivation restores current pane with overlay/input guards and cl
   assert.match(command, /GetForegroundWindow/);
 });
 
-test('modalFocus awaits handoff then forces desktop webview focus', () => {
+test('modalFocus forces desktop webview focus after modal overlay check', () => {
   const modal = readFileSync(new URL('./modalFocus.ts', import.meta.url), 'utf8');
   assert.match(modal, /focusWebviewDesktop/);
-  assert.match(modal, /waitForNativeOsFocusHandoff/);
+  assert.doesNotMatch(modal, /waitForNativeOsFocusHandoff/);
 });

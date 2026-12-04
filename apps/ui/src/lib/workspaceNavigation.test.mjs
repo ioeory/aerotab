@@ -10,13 +10,8 @@ test('resource navigation hides but does not conditionally unmount the session w
   assert.doesNotMatch(app, /\{#if workspacePage === 'sessions'\}[\s\S]*?<PaneGrid/);
 });
 
-test('native view receives explicit workspace visibility and resource blocker', () => {
+test('active pane receives explicit tab visibility flag', () => {
   assert.match(app, /tabVisible=\{workspacePage === 'sessions' && tabs\.activeId === tab\.id\}/);
-  assert.match(app, /data-native-view-blocker=\{workspacePage === 'hosts' \? '' : undefined\}/);
-});
-
-test('session side panels resize rather than globally occlude native terminals', () => {
-  assert.doesNotMatch(app, /<aside[^>]*class="session-auxiliary-panel"[^>]*data-native-view-blocker/);
 });
 
 test('opening a split in the current tab reveals the session workspace', () => {
