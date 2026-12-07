@@ -88,4 +88,8 @@ test('side panel notes use list -> editor navigation and an icon toolbar without
   assert.match(editor, /if \(event\.isComposing\) return;/, 'IME composition must not trigger shortcuts or list continuation');
   assert.match(editor, /\{#if draft\.status === 'error'\}<button[^>]*title=\{nm\('retry'\)\}/, 'retry only appears after a failed autosave');
   assert.doesNotMatch(editor, /nm\('save'\)/);
+  assert.match(workspace, /\.workspace\s*\{[^}]*flex:\s*1/);
+  assert.match(editor, /externalLinks/);
+  assert.match(editor, /selectedFirst/);
+  assert.match(editor, /collapsibleGroups/);
 });

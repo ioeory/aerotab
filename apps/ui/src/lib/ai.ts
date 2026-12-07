@@ -17,6 +17,7 @@ export interface McpCatalog {tools:{name:string;description?:string;inputSchema:
 export const defaultAiConfig:AiConfig={enabled:false,provider:'openai',apiBase:'https://api.openai.com/v1',model:'gpt-4o-mini',temperature:0.7,maxTokens:1024,maxRounds:12,maxCalls:30,maxConsecutiveWaits:3,systemPrompt:'',toolsEnabled:false};
 /** Profile context is deliberately an allowlist; never serialize auth/vault/key paths. */
 export function profileContext(profile:{id:string;name:string;kind?:string;ssh?:{host?:string;port?:number;user?:string};tags?:string[]}):AiContext {return {kind:'profile',id:profile.id,label:profile.name,text:JSON.stringify({id:profile.id,name:profile.name,kind:profile.kind,host:profile.ssh?.host,port:profile.ssh?.port,username:profile.ssh?.user,tags:profile.tags})};}
+export function noteContext(note:{id:string;title:string;markdown:string}):AiContext {return {kind:'notes',id:note.id,label:note.title,text:note.markdown};}
 export function boundedTerminalContext(id:string,label:string,text:string,lines:number):AiContext {return {kind:'terminal',id,label,text:text.split('\n').slice(-Math.max(1,Math.min(2000,lines))).join('\n').slice(-65536)};}
 export function expandResourceTemplate(template:string,params:Record<string,unknown>):string {
  if(!params||typeof params!=='object'||Array.isArray(params))throw Error('Invalid resource template parameters');

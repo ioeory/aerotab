@@ -6,6 +6,7 @@ export interface RegisteredSftpSession {
   registryId: string;
   label: string;
   sessionId: string;
+  profileId?: string;
   cwd: string;
   profile?: SshProfileSpec;
 }
@@ -25,6 +26,10 @@ class SftpSessionRegistry {
     this.sessions = this.sessions.map((s) =>
       s.registryId === registryId ? { ...s, cwd } : s,
     );
+  }
+
+  find(registryId: string): RegisteredSftpSession | undefined {
+    return this.sessions.find((s) => s.registryId === registryId && s.sessionId);
   }
 
   others(registryId: string): RegisteredSftpSession[] {

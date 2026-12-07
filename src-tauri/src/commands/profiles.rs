@@ -146,6 +146,7 @@ pub(super) fn register_resources(dispatcher: &Dispatcher, state: Arc<AppState>) 
         "scripts.tasks",
         "scripts.status",
         "scripts.cancel",
+        "scripts.cancelBatch",
     ] {
         let st = state.clone();
         dispatcher.register(method, move |params| {
@@ -157,6 +158,48 @@ pub(super) fn register_resources(dispatcher: &Dispatcher, state: Arc<AppState>) 
                     .await
                     .clone()
                     .ok_or_else(|| internal("scripts store not configured"))?;
+                if method == "scripts.put" {
+                    if let Some(script_val) = params.get("script") {
+                        let profiles_store = require_profiles(&st).await?;
+                        let existing_ids: std::collections::HashSet<String> = script_val
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .and_then(|sid| service.store.get(sid).ok())
+                            .map(|s| s.input.profile_ids.into_iter().collect())
+                            .unwrap_or_default();
+                        let mut check_ids = Vec::new();
+                        if let Some(pid) = script_val.get("profile_id").and_then(Value::as_str) {
+                            if !pid.trim().is_empty() {
+                                check_ids.push(pid.trim().to_string());
+                            }
+                        }
+                        if let Some(pids) = script_val.get("profile_ids").and_then(Value::as_array)
+                        {
+                            for v in pids {
+                                if let Some(pid) = v.as_str() {
+                                    if !pid.trim().is_empty() {
+                                        check_ids.push(pid.trim().to_string());
+                                    }
+                                }
+                            }
+                        }
+                        for id_str in check_ids {
+                            if existing_ids.contains(&id_str) {
+                                continue;
+                            }
+                            let uuid = Uuid::parse_str(&id_str)
+                                .map_err(|_| invalid_params("invalid profile id"))?;
+                            let profile = profiles_store
+                                .get(uuid)
+                                .await
+                                .map_err(|e| internal(e.to_string()))?
+                                .ok_or_else(|| invalid_params("profile not found"))?;
+                            if !matches!(profile.spec, ProfileKind::Ssh { .. }) {
+                                return Err(invalid_params("profile is not SSH"));
+                            }
+                        }
+                    }
+                }
                 let resolve = |id: String| {
                     let st = st.clone();
                     async move {

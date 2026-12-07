@@ -1,19 +1,46 @@
 <script lang="ts">
   import { transferTabBridge } from '../lib/transferTabBridge.svelte';
   import { getFileTransferService } from '../lib/fileTransferService';
+  import { fileMessage } from '../lib/fileMessages';
   import type { SftpLease } from '../lib/sftpConnections';
-  import { workspaceMenu } from '../lib/workspaceMenu';
-  import { onMount, onDestroy, tick, untrack } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import {
-    X, Folder, FileText, RefreshCw, ChevronRight, Home, ArrowUp,
-    Upload, Download, Trash2, FolderPlus, Pencil, PanelRightClose, FolderUp,
-    FolderDown, ExternalLink, CircleX, CheckCircle2, Clock3, Loader2,
+    Archive,
+    Clipboard,
+    X, Folder, FileText,
+    Download, Trash2, FolderPlus, Pencil, PanelRightClose,
+    ExternalLink, Loader2, Link2, FilePlus, Copy,
+    SquareTerminal, Shield, Terminal, UserCog, Users, ChevronUp, ChevronDown,
   } from '@lucide/svelte';
   import type { RpcClient } from '../lib/rpc';
   import { b64decode, b64encode, tauriInvoke } from '../lib/rpc';
   import { getTauriInvoke } from '../lib/tauriBridge';
-  import { clampMenuToViewport } from '../lib/contextMenuPosition';
+  import { isDesktopRuntime } from '../lib/webCapabilities';
   import { i18n } from '../lib/i18n.svelte';
+  import { isEditableTarget } from '../lib/hotkeys';
+  import { sftpClipboard } from '../lib/sftpClipboard.svelte';
+  import { sftpSettings } from '../lib/sftpSettings.svelte';
+  import { buildExternalOpenMenuItems, pasteClipboardItems } from '../lib/sftpActions';
+  import { createMarqueeDragController, type MarqueeOverlayBox } from '../lib/sftpSelection';
+  import {
+    formatUnixMode,
+    formatFileDate,
+    formatOwner,
+    formatTransferTimestamp,
+    isArchiveFilename,
+    isLikelyTextEditable,
+    isScriptFilename,
+    sortFileEntries,
+    filterFileEntries,
+    parseChmodInput,
+    validateEntryName,
+    normalizeLocalInputPath,
+    type FileSortKey,
+    type FileSortState,
+  } from '../lib/sftpFormatting';
+  import { PathHistory, isPathPinned, loadPinnedPaths, togglePinnedPath } from '../lib/sftpNavigation';
+  import SftpPaneToolbar from './SftpPaneToolbar.svelte';
+  import SftpContextMenu, { type SftpMenuItem } from './SftpContextMenu.svelte';
   import { appConfirm, appPrompt } from '../lib/confirm.svelte';
   import type { LocalEntry, SftpEntry, SshProfileSpec, StoredProfile } from '../lib/types';
   import SftpLocalPane from './SftpLocalPane.svelte';
@@ -22,12 +49,13 @@
   import Splitter from './Splitter.svelte';
   let localWidth = $state(240);
   import { sftpSessionRegistry, type RegisteredSftpSession } from '../lib/sftpSessionRegistry.svelte';
-  import { portal } from '../lib/portal';
   import type { LocalUploadTransferRequest, RemoteCrossTransferRequest } from '../lib/sftpTransferTypes';
   import {
     SFTP_DRAG_LOCAL,
     SFTP_DRAG_REMOTE,
     joinLocalPath,
+    normalizeLocalDragItems,
+    normalizeRemoteDragItems,
     parentLocalPath,
     parseLocalDrag,
     parseRemoteDrag,
@@ -51,6 +79,7 @@
     profile?: StoredProfile;
     source?: SftpSource;
     mode?: 'modal' | 'dock';
+    embedded?: boolean;
     registryId?: string;
     /** Reserved for future terminal session reuse; currently always opens a dedicated SFTP connection. */
     terminalSessionId?: string | null;
@@ -59,6 +88,14 @@
     onTransferPanelHeightChange?: (heightPx: number) => void;
     onActiveTransferCountChange?: (count: number) => void;
     onOpenTransferCenter?: () => void;
+    onOpenInNewTab?: (path: string) => void;
+    onOpenInTerminal?: (req: {
+      kind: 'remote';
+      profileId?: string;
+      source?: { name: string; ssh: SshProfileSpec };
+      cwd: string;
+      sudo?: boolean;
+    }) => void;
     onClose: () => void;
     onCollapse?: () => void;
     onPopOut?: (sudo: boolean) => void;
@@ -66,6 +103,7 @@
     onRemoteCrossTransfer?: (request: RemoteCrossTransferRequest) => void;
     onLocalUploadTransfer?: (request: LocalUploadTransferRequest) => void;
     refreshToken?: number;
+    oppositeLocalPath?: string | null;
     initialPath?: string;
     onPathChange?: (path: string) => void;
     onError: (msg: string) => void;
@@ -75,6 +113,7 @@
     profile,
     source,
     mode = 'modal',
+    embedded = false,
     registryId: registryIdProp,
     terminalSessionId = null,
     dockWidthPx = 400,
@@ -82,6 +121,8 @@
     onTransferPanelHeightChange,
     onActiveTransferCountChange,
     onOpenTransferCenter,
+    onOpenInNewTab,
+    onOpenInTerminal,
     onClose,
     onCollapse,
     onPopOut,
@@ -89,6 +130,7 @@
     onRemoteCrossTransfer,
     onLocalUploadTransfer,
     refreshToken = 0,
+    oppositeLocalPath = null,
     initialPath = '.',
     onPathChange,
     onError,
@@ -136,8 +178,10 @@
   let remoteMenuX = $state(0);
   let remoteMenuY = $state(0);
   let remoteMenuEntry = $state<SftpEntry | null>(null);
-  let remoteMenuEl = $state<HTMLDivElement | null>(null);
   let remotePaneEl = $state<HTMLDivElement | null>(null);
+  let remoteScrollEl = $state<HTMLDivElement | null>(null);
+  let remoteMarqueeBox = $state<MarqueeOverlayBox | null>(null);
+  let toolbarRef = $state<{ startPathEdit: () => Promise<void>; focusFilter: () => Promise<void> } | null>(null);
   let lastRemoteActionPosition = $state<{ x: number; y: number } | null>(null);
   let selectedRemoteNames = $state<Set<string>>(new Set());
   let focusedRemoteName = $state<string | null>(null);
@@ -145,10 +189,69 @@
   let renamingName = $state<string | null>(null);
   let renameDraft = $state('');
   let downloadBannerDismissed = $state(false);
+  let filterOpen = $state(false);
+  let filterQuery = $state('');
+  let sortState = $state<FileSortState>({ key: 'name', dir: 'asc' });
+  let pinRevision = $state(0);
+  let historyRev = $state(0);
+  const pathHistory = new PathHistory();
+
+  const endpointPinKey = $derived(
+    profile?.id
+      ?? source?.profileId
+      ?? (target ? `${target.ssh.user}@${target.ssh.host}:${target.ssh.port}` : ''),
+  );
+  const visibleEntries = $derived(sortFileEntries(filterFileEntries(entries, filterQuery), sortState));
+  const selectedVisibleCount = $derived(
+    visibleEntries.reduce((count, entry) => count + (selectedRemoteNames.has(entry.name) ? 1 : 0), 0),
+  );
+  const pinnedPaths = $derived.by(() => {
+    void pinRevision;
+    return loadPinnedPaths(endpointPinKey);
+  });
+  const isCurrentPinned = $derived.by(() => {
+    void pinRevision;
+    return isPathPinned(endpointPinKey, cwd);
+  });
+  const canBack = $derived.by(() => {
+    void historyRev;
+    return pathHistory.canBack();
+  });
+  const canForward = $derived.by(() => {
+    void historyRev;
+    return pathHistory.canForward();
+  });
+  const recentPaths = $derived.by(() => {
+    void historyRev;
+    return pathHistory.recent();
+  });
+  const canOpenTerminal = $derived(Boolean(onOpenInTerminal && target));
 
   let sharedTasks = $state<import('../lib/transferQueue').TransferTask[]>([]);
-  const activeTransferCount = $derived(sharedTasks.filter(t => ['queued', 'running', 'canceling'].includes(t.status)).length);
-  const transferQueueItems = $derived(sharedTasks.map(task => ({ id: task.id, name: task.name, status: task.status === 'canceling' ? 'running' as const : task.status === 'interrupted' ? 'error' as const : task.status, percent: task.size ? Math.min(100, Math.round(task.transferred / task.size * 100)) : 0, summary: task.message ?? formatByteProgress(task.transferred, task.size) })));
+  const activeTransferCount = $derived(sharedTasks.filter(t => ['queued', 'running', 'pausing', 'paused', 'canceling'].includes(t.status)).length);
+  function formatSharedTaskSummary(task: import('../lib/transferQueue').TransferTask): string {
+    if (task.status === 'pausing') return i18n.t('transfer.pausing');
+    if (task.status === 'paused') return `${i18n.t('sftp.paused')} · ${formatByteProgress(task.transferred, task.size)}`;
+    if (task.status === 'running' && task.speedBps && task.speedBps > 0) {
+      return `${formatByteProgress(task.transferred, task.size)} · ${formatSize(task.speedBps)}/s`;
+    }
+    return task.message ?? formatByteProgress(task.transferred, task.size);
+  }
+  const transferQueueItems = $derived(sharedTasks.map(task => ({
+    id: task.id,
+    name: task.name,
+    status: (task.status === 'canceling' || task.status === 'pausing') ? 'running' as const : task.status === 'interrupted' ? 'error' as const : task.status,
+    percent: task.size ? Math.min(100, Math.round(task.transferred / task.size * 100)) : task.status === 'done' ? 100 : 0,
+    summary: formatSharedTaskSummary(task),
+    timeLabel: formatTransferTimestamp(
+      ['queued', 'running', 'pausing', 'paused', 'canceling'].includes(task.status)
+        ? (task.startedAt ?? task.createdAt)
+        : (task.finishedAt ?? task.startedAt ?? task.createdAt),
+    ) || undefined,
+    sourcePath: task.source.path,
+    destPath: task.destination.path,
+    localRevealPath: task.destination.kind === 'local' ? task.destination.path : task.source.kind === 'local' ? task.source.path : undefined,
+  })));
   const showLocalPaneEffective = $derived(mode === 'modal' && showLocalPane && Boolean(localCwd));
 
   let reportedTransferCount = -1;
@@ -172,6 +275,7 @@
   /** Last connect key we attempted; blocks auto-reconnect loops on failure. */
   let appliedConnectKey = '';
   let connectInFlight = false;
+  let rootSwitchBusy = false;
 
   function isStaleSftpError(message: string): boolean {
     const m = message.toLowerCase();
@@ -187,11 +291,12 @@
     );
   }
 
-  async function invalidateSftpSession() {
+  async function invalidateSftpSession(keepConnectKey = false) {
+    listSeq += 1;
     const prev = sessionId;
     sessionId = null;
     registrySnapshot = '';
-    appliedConnectKey = '';
+    if (!keepConnectKey) appliedConnectKey = '';
     void prev;
     browserLease?.release();
     browserLease = null;
@@ -256,21 +361,15 @@
   }
 
   async function navigateLocal(path: string) {
-    localCwd = path;
+    const normalized = normalizeLocalInputPath(path);
+    if (!normalized) return;
+    localCwd = normalized;
     await refreshLocal();
   }
 
   async function localGoUp() {
     localCwd = parentLocalPath(localCwd);
     await refreshLocal();
-  }
-
-  async function localGoHome() {
-    const home = await tauriInvoke<string>('local_home_dir');
-    if (home) {
-      localCwd = home;
-      await refreshLocal();
-    }
   }
 
   function preventDragDefaults(e: DragEvent) {
@@ -283,19 +382,24 @@
     const localRaw = readSftpDragData(e.dataTransfer, SFTP_DRAG_LOCAL);
     if (localRaw) {
       const payload = parseLocalDrag(localRaw);
-      if (payload && onLocalUploadTransfer && sessionId) {
-        onLocalUploadTransfer({
-          sourcePath: payload.path,
-          sourceKind: payload.kind === 'dir' ? 'Dir' : 'File',
-          sourceSize: payload.size,
-          destSessionId: sessionId,
-          destLabel: target?.name ?? i18n.t('sftp.sshSession'),
-          destDir: cwd,
-          destPath: joinPath(cwd, payload.name),
-          name: payload.name,
-        });
-      } else if (payload) {
-        await enqueueUploadFromLocal(payload);
+      const items = normalizeLocalDragItems(payload);
+      if (items.length > 0 && onLocalUploadTransfer && sessionId) {
+        for (const item of items) {
+          onLocalUploadTransfer({
+            sourcePath: item.path,
+            sourceKind: item.kind === 'dir' ? 'Dir' : 'File',
+            sourceSize: item.size,
+            destSessionId: sessionId,
+            destLabel: target?.name ?? i18n.t('sftp.sshSession'),
+            destDir: cwd,
+            destPath: joinPath(cwd, item.name),
+            name: item.name,
+          });
+        }
+      } else {
+        for (const item of items) {
+          await enqueueUploadFromLocal(item);
+        }
       }
       return;
     }
@@ -331,7 +435,17 @@
     if (remoteRaw) {
       const payload = parseRemoteDrag(remoteRaw);
       if (!payload?.sourceSessionId) return;
-      try { fileService.queue.enqueue({ name: payload.name, source: { kind: 'remote', sessionId: payload.sourceSessionId, path: payload.path }, destination: { kind: 'local', path: joinLocalPath(localCwd, payload.name) }, entryKind: payload.kind, size: payload.size }); } catch (err) { onError(String(err)); }
+      try {
+        for (const item of normalizeRemoteDragItems(payload)) {
+          fileService.queue.enqueue({
+            name: item.name,
+            source: { kind: 'remote', sessionId: payload.sourceSessionId, profileId: payload.sourceProfileId, path: item.path },
+            destination: { kind: 'local', path: joinLocalPath(localCwd, item.name) },
+            entryKind: item.kind,
+            size: item.size,
+          });
+        }
+      } catch (err) { onError(String(err)); }
       return;
     }
     await handleLocalOsFileDrop(e);
@@ -379,16 +493,28 @@
   }
 
   function onRemoteDragStart(e: DragEvent, entry: SftpEntry) {
+    if (!selectedRemoteNames.has(entry.name)) selectRemoteEntry(entry);
     const path = joinPath(cwd, entry.name);
+    const selected = selectedRemoteEntries().filter((item) => item.kind === 'File' || item.kind === 'Dir');
+    const multiItems = selected.length > 1 && selected.some((item) => item.name === entry.name)
+      ? selected.map((item) => ({
+          path: joinPath(cwd, item.name),
+          name: item.name,
+          kind: (item.kind === 'Dir' ? 'Dir' : 'File') as 'File' | 'Dir',
+          size: item.size,
+        }))
+      : undefined;
     const payload: RemoteDragPayload = {
       path,
       name: entry.name,
       kind: entry.kind === 'Dir' ? 'Dir' : 'File',
       size: entry.size,
       sourceSessionId: sessionId ?? undefined,
+      sourceProfileId: profile?.id ?? source?.profileId,
       sourceRegistryId: registryId,
       sourceLabel: target?.name ?? i18n.t('sftp.sshSession'),
       sourceProfile: target?.ssh,
+      items: multiItems,
     };
     setSftpDragData(e.dataTransfer, SFTP_DRAG_REMOTE, JSON.stringify(payload));
   }
@@ -459,10 +585,12 @@
     return lease.ready;
   }
 
-  async function connect(): Promise<boolean> {
+  async function connect(preferredPath?: string): Promise<boolean> {
     if (!target) return false;
     const generation = connectSeq;
-    await invalidateSftpSession();
+    // Pin connectKey before any await so Svelte $effect triggered by sudoMode does not race and cancel us.
+    appliedConnectKey = sftpConnectKey();
+    await invalidateSftpSession(true);
     if (destroyed || generation !== connectSeq) return false;
     loading = true;
     listError = null;
@@ -470,44 +598,78 @@
       const id = await openSftpBackend();
       if (destroyed || generation !== connectSeq) return false;
       sessionId = id;
-      // Resolve home (".") to an absolute path so navigation is predictable.
-      const real = await rpc.call<{ path: string }>('sftp.realpath', { id, path: initialPath || '.' });
-      if (destroyed || generation !== connectSeq) return false;
-      const nextCwd = real.path || '.';
-      const list = await rpc.call<SftpEntry[]>('sftp.list', { id, path: nextCwd });
+      const candidate = preferredPath ?? (cwd && cwd !== '.' ? cwd : initialPath || '.');
+      let nextCwd = '.';
+      let list: SftpEntry[] | null = null;
+      try {
+        const real = await rpc.call<{ path: string }>('sftp.realpath', { id, path: candidate });
+        if (destroyed || generation !== connectSeq) return false;
+        nextCwd = real.path || '.';
+        list = await rpc.call<SftpEntry[]>('sftp.list', { id, path: nextCwd });
+      } catch (firstErr) {
+        const fallback = '.';
+        if (candidate === fallback) throw firstErr;
+        const real = await rpc.call<{ path: string }>('sftp.realpath', { id, path: fallback });
+        if (destroyed || generation !== connectSeq) return false;
+        nextCwd = real.path || '.';
+        list = await rpc.call<SftpEntry[]>('sftp.list', { id, path: nextCwd });
+      }
       if (destroyed || generation !== connectSeq) return false;
       cwd = nextCwd;
       entries = sortEntries(list);
+      pathHistory.push(nextCwd);
+      historyRev += 1;
       markConnectSuccess(sftpConnectKey());
       return true;
     } catch (e) {
       if (destroyed || generation !== connectSeq) return false;
-      await invalidateSftpSession();
+      await invalidateSftpSession(false);
       entries = [];
       listError = (e as Error).message;
       onError(`sftp: ${(e as Error).message}`);
       return false;
     } finally {
-      loading = false;
+      if (generation === connectSeq) loading = false;
     }
   }
 
-  async function forceReconnect() {
-    const key = sftpConnectKey();
-    appliedConnectKey = '';
+  async function forceReconnect(preferredPath?: string): Promise<boolean> {
+    appliedConnectKey = sftpConnectKey();
     connectSeq += 1;
     const seq = connectSeq;
     connectInFlight = true;
     try {
-      if (seq === connectSeq) await connect();
+      if (seq === connectSeq) return await connect(preferredPath);
+      return false;
     } finally {
       if (seq === connectSeq) connectInFlight = false;
     }
   }
 
-  async function reconnect(nextSudo = sudoMode) {
+  async function reconnect(nextSudo = sudoMode, preferredPath?: string) {
+    if (rootSwitchBusy) return;
     sudoMode = nextSudo;
-    await forceReconnect();
+    await forceReconnect(preferredPath);
+  }
+
+  async function openAsRoot(targetPath?: string) {
+    if (rootSwitchBusy) return;
+    rootSwitchBusy = true;
+    const prevSudo = sudoMode;
+    const desired = targetPath ?? (cwd && cwd !== '.' ? cwd : initialPath || '.');
+    try {
+      sudoMode = true;
+      const attemptSeq = connectSeq + 1;
+      const ok = await forceReconnect(desired);
+      if (!ok && !destroyed && connectSeq === attemptSeq) {
+        sudoMode = prevSudo;
+        if (prevSudo !== true) {
+          await forceReconnect(cwd);
+        }
+      }
+    } finally {
+      rootSwitchBusy = false;
+    }
   }
 
   function retryRemoteList() {
@@ -519,16 +681,17 @@
       void forceReconnect();
       return;
     }
+    const startSession = sessionId;
     const seq = ++listSeq;
     loading = true;
     listError = null;
     try {
-      const list = await rpc.call<SftpEntry[]>('sftp.list', { id: sessionId, path: cwd });
-      if (seq !== listSeq) return;
+      const list = await rpc.call<SftpEntry[]>('sftp.list', { id: startSession, path: cwd });
+      if (destroyed || seq !== listSeq || sessionId !== startSession) return;
       entries = sortEntries(list);
       pruneRemoteSelection();
     } catch (e) {
-      if (seq !== listSeq) return;
+      if (destroyed || seq !== listSeq || sessionId !== startSession) return;
       const msg = (e as Error).message;
       listError = msg;
       entries = [];
@@ -537,7 +700,7 @@
         void forceReconnect();
       }
     } finally {
-      if (seq === listSeq) loading = false;
+      if (!destroyed && seq === listSeq && sessionId === startSession) loading = false;
     }
   }
 
@@ -595,30 +758,102 @@
     return pick;
   }
 
+  async function navigateTo(rawTarget: string, opts?: { historyAction?: 'push' | 'back' | 'forward' | 'none' }) {
+    if (loading || !sessionId) return;
+    const trimmed = rawTarget.trim();
+    if (!trimmed) return;
+    const targetInput = trimmed === '~' ? '.' : trimmed.startsWith('~/') ? trimmed.slice(2) : trimmed;
+    const startSession = sessionId;
+    const seq = ++listSeq;
+    loading = true;
+    listError = null;
+    try {
+      const real = await rpc.call<{ path: string }>('sftp.realpath', { id: startSession, path: targetInput });
+      if (destroyed || seq !== listSeq || sessionId !== startSession) return;
+      const nextCwd = real.path || targetInput;
+      const list = await rpc.call<SftpEntry[]>('sftp.list', { id: startSession, path: nextCwd });
+      if (destroyed || seq !== listSeq || sessionId !== startSession) return;
+      cwd = nextCwd;
+      entries = sortEntries(list);
+      clearRemoteSelection();
+      const action = opts?.historyAction ?? 'push';
+      if (action === 'back') pathHistory.back();
+      else if (action === 'forward') pathHistory.forward();
+      else if (action === 'push') pathHistory.push(nextCwd);
+      if (action !== 'none') historyRev += 1;
+    } catch (e) {
+      if (destroyed || seq !== listSeq || sessionId !== startSession) return;
+      const msg = (e as Error).message;
+      listError = msg;
+      if (isStaleSftpError(msg)) {
+        await invalidateSftpSession();
+        void forceReconnect();
+      }
+    } finally {
+      if (!destroyed && seq === listSeq && sessionId === startSession) loading = false;
+    }
+  }
+
+  async function handleRemoteFileActivation(e: SftpEntry, effectiveSize = e.size) {
+    const action = sftpSettings.interaction.remoteDoubleClick;
+    if (action === 'none') return;
+    if (action === 'builtinEdit') {
+      await openTextEditor({ ...e, kind: 'File', size: effectiveSize });
+      return;
+    }
+    if (action === 'openDefault') {
+      await openRemoteExternally(e, 'default');
+      return;
+    }
+    if (action === 'openEditor') {
+      await openRemoteExternally(e, 'editor');
+      return;
+    }
+    await downloadEntries([{ ...e, kind: 'File', size: effectiveSize }], true);
+  }
+
   async function enter(e: SftpEntry) {
-    if (loading || e.kind !== 'Dir') return;
-    cwd = joinPath(cwd, e.name);
-    clearRemoteSelection();
-    await refresh();
+    if (loading || !sessionId) return;
+    if (e.kind === 'Dir') {
+      await navigateTo(joinPath(cwd, e.name));
+      return;
+    }
+    if (e.kind === 'Symlink') {
+      const startSession = sessionId;
+      const startCwd = cwd;
+      const linkTarget = joinPath(cwd, e.name);
+      try {
+        const info = await rpc.call<SftpEntry>('sftp.stat', { id: startSession, path: linkTarget });
+        if (destroyed || sessionId !== startSession || cwd !== startCwd) return;
+        if (info.kind === 'Dir') {
+          await navigateTo(linkTarget);
+        } else if (info.kind === 'File') {
+          await handleRemoteFileActivation(e, info.size);
+        } else {
+          onError(i18n.t('sftp.symlinkUnsupported'));
+        }
+      } catch (err) {
+        if (!destroyed && sessionId === startSession && cwd === startCwd) {
+          onError((err as Error).message);
+        }
+      }
+      return;
+    }
+    if (e.kind === 'File') {
+      await handleRemoteFileActivation(e);
+    }
   }
 
   async function goUp() {
     if (loading) return;
-    cwd = parentPath(cwd);
-    clearRemoteSelection();
-    await refresh();
+    await navigateTo(parentPath(cwd));
   }
 
-  async function goHome() {
+  function stepHistory(dir: 'back' | 'forward') {
     if (loading || !sessionId) return;
-    const real = await rpc.call<{ path: string }>('sftp.realpath', { id: sessionId, path: '.' });
-    cwd = real.path || '.';
-    clearRemoteSelection();
-    await refresh();
-  }
-
-  async function removeEntry(e: SftpEntry) {
-    await removeEntries([e]);
+    const targetPath = dir === 'back' ? pathHistory.peekBack() : pathHistory.peekForward();
+    if (!targetPath) return;
+    void navigateTo(targetPath, { historyAction: dir });
   }
 
   async function removeEntries(items: SftpEntry[]) {
@@ -666,10 +901,17 @@
     const sid = sessionId;
     const path = cwd;
     const label = target?.name ?? i18n.t('sftp.sshSession');
-    const snap = `${sid ?? ''}:${path}:${label}:${target?.ssh.host ?? ''}:${target?.ssh.user ?? ''}:${target?.ssh.port ?? ''}`;
+    const snap = `${sid ?? ''}:${path}:${label}:${profile?.id ?? source?.profileId ?? ''}:${target?.ssh.host ?? ''}:${target?.ssh.user ?? ''}:${target?.ssh.port ?? ''}`;
     if (sid && snap !== registrySnapshot) {
       registrySnapshot = snap;
-      sftpSessionRegistry.register({ registryId, label, sessionId: sid, cwd: path, profile: target?.ssh });
+      sftpSessionRegistry.register({
+        registryId,
+        label,
+        sessionId: sid,
+        profileId: profile?.id ?? source?.profileId,
+        cwd: path,
+        profile: target?.ssh,
+      });
     }
   });
 
@@ -725,30 +967,44 @@
 
   function remoteEntryByName(name: string | null): SftpEntry | null {
     if (!name) return null;
-    return entries.find((entry) => entry.name === name) ?? null;
+    return visibleEntries.find((entry) => entry.name === name) ?? null;
   }
 
   function selectedRemoteEntries(): SftpEntry[] {
-    return entries.filter((entry) => selectedRemoteNames.has(entry.name));
+    return visibleEntries.filter((entry) => selectedRemoteNames.has(entry.name));
   }
 
   function rememberRemoteActionPosition(ev?: MouseEvent) {
     if (ev) lastRemoteActionPosition = { x: Math.round(ev.clientX), y: Math.round(ev.clientY) };
   }
 
+  const remoteMarquee = createMarqueeDragController({
+    getContainer: () => remoteScrollEl,
+    rowSelector: 'tr[data-remote-row]',
+    getRowName: (row) => row.dataset.remoteRow,
+    getSelected: () => selectedRemoteNames,
+    onSelection: (next, lastHit) => {
+      selectedRemoteNames = next;
+      focusedRemoteName = lastHit;
+      lastSelectedRemoteName = lastHit;
+    },
+    onBoxChange: (box) => { remoteMarqueeBox = box; },
+  });
+
   function selectRemoteEntry(entry: SftpEntry, ev?: MouseEvent) {
+    if (remoteMarquee.consumeSuppressClick()) return;
     if (loading) return;
     remotePaneEl?.focus();
     rememberRemoteActionPosition(ev);
     focusedRemoteName = entry.name;
     const next = new Set(selectedRemoteNames);
     if (ev?.shiftKey && lastSelectedRemoteName) {
-      const from = entries.findIndex((item) => item.name === lastSelectedRemoteName);
-      const to = entries.findIndex((item) => item.name === entry.name);
+      const from = visibleEntries.findIndex((item) => item.name === lastSelectedRemoteName);
+      const to = visibleEntries.findIndex((item) => item.name === entry.name);
       if (from >= 0 && to >= 0) {
         next.clear();
         const [start, end] = from <= to ? [from, to] : [to, from];
-        for (const item of entries.slice(start, end + 1)) next.add(item.name);
+        for (const item of visibleEntries.slice(start, end + 1)) next.add(item.name);
       }
     } else if (ev?.ctrlKey || ev?.metaKey) {
       if (next.has(entry.name)) next.delete(entry.name);
@@ -763,10 +1019,16 @@
   }
 
   function focusRelativeRemote(delta: number) {
-    if (loading || entries.length === 0) return;
-    const current = focusedRemoteName ? entries.findIndex((entry) => entry.name === focusedRemoteName) : -1;
-    const nextIdx = Math.min(entries.length - 1, Math.max(0, current + delta));
-    selectRemoteEntry(entries[nextIdx]!);
+    if (loading || visibleEntries.length === 0) return;
+    const current = focusedRemoteName ? visibleEntries.findIndex((entry) => entry.name === focusedRemoteName) : -1;
+    const nextIdx = Math.min(visibleEntries.length - 1, Math.max(0, current + delta));
+    selectRemoteEntry(visibleEntries[nextIdx]!);
+  }
+
+  function selectAllRemote() {
+    selectedRemoteNames = new Set(visibleEntries.map((entry) => entry.name));
+    focusedRemoteName = visibleEntries[0]?.name ?? null;
+    lastSelectedRemoteName = focusedRemoteName;
   }
 
   function focusedDialogPosition(): { x: number; y: number } | undefined {
@@ -783,17 +1045,127 @@
     return { x: Math.round(rect.left + Math.min(rect.width, 24)), y: Math.round(rect.bottom + 6) };
   }
 
+  function toggleSort(key: FileSortKey) {
+    if (sortState.key === key) {
+      sortState = { key, dir: sortState.dir === 'asc' ? 'desc' : 'asc' };
+    } else {
+      sortState = { key, dir: 'asc' };
+    }
+  }
+
+  function ariaSort(key: FileSortKey): 'ascending' | 'descending' | 'none' {
+    if (sortState.key !== key) return 'none';
+    return sortState.dir === 'asc' ? 'ascending' : 'descending';
+  }
+
   function onRemotePaneKeydown(ev: KeyboardEvent) {
-    if (renamingName) return;
+    if (renamingName || isEditableTarget(ev.target)) return;
     if (ev.key === 'F5') {
       ev.preventDefault();
+      ev.stopPropagation();
       if (!loading) void refresh();
       return;
     }
-    if (ev.key === 'Delete' || ev.key === 'Backspace') {
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 'l') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      void toolbarRef?.startPathEdit();
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 'f') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      void toolbarRef?.focusFilter();
+      return;
+    }
+    if (ev.altKey && !ev.ctrlKey && ev.key === 'ArrowLeft') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      stepHistory('back');
+      return;
+    }
+    if (ev.altKey && !ev.ctrlKey && ev.key === 'ArrowRight') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      stepHistory('forward');
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 't') {
+      if (canOpenTerminal) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openInTerminalFor(remoteEntryByName(focusedRemoteName));
+      }
+      return;
+    }
+    if (ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.key.toLowerCase() === 'r') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const focused = remoteEntryByName(focusedRemoteName);
+      if (sudoMode) void reconnect(false, cwd);
+      else void openAsRoot(focused?.kind === 'Dir' ? joinPath(cwd, focused.name) : cwd);
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.altKey && ev.key.toLowerCase() === 'c') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      void copyLocation(remoteEntryByName(focusedRemoteName), 'full');
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === 'c') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      void copyLocation(remoteEntryByName(focusedRemoteName), 'name');
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+      const focused = remoteEntryByName(focusedRemoteName);
+      if (focused?.kind === 'File') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        void openRemoteExternally(focused, 'editor');
+      }
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'c') {
+      const selected = selectedRemoteEntries();
+      const targets = selected.length > 0 ? selected : visibleEntries.filter((c) => c.name === focusedRemoteName);
+      if (targets.length > 0) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        copyRemoteToClipboard(targets);
+      }
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'v') {
+      if (sftpClipboard.payload) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        void pasteClipboardHere();
+      }
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'd') {
+      const selected = selectedRemoteEntries();
+      const targets = selected.length > 0 ? selected : visibleEntries.filter((c) => c.name === focusedRemoteName);
+      if (targets.length > 0) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        void downloadEntries(targets);
+      }
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 'a') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      selectAllRemote();
+      return;
+    }
+    if (ev.key === 'Delete') {
       const selected = selectedRemoteEntries();
       if (selected.length > 0) {
         ev.preventDefault();
+        ev.stopPropagation();
         void removeEntries(selected);
       }
       return;
@@ -802,13 +1174,29 @@
       const selected = selectedRemoteEntries();
       if (selected.length === 1) {
         ev.preventDefault();
+        ev.stopPropagation();
         startInlineRename(selected[0]!);
+      }
+      return;
+    }
+    if (ev.key === 'Enter' || ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      const targetEl = ev.target instanceof Element ? ev.target : null;
+      if (ev.key === 'Enter' && targetEl?.closest('button, a, summary') && !targetEl.closest('tr[data-remote-row]')) {
+        return;
+      }
+    }
+    if (ev.key === 'Enter' && ev.shiftKey) {
+      const focused = remoteEntryByName(focusedRemoteName);
+      if (focused?.kind === 'Dir' && onOpenInNewTab) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        onOpenInNewTab(joinPath(cwd, focused.name));
       }
       return;
     }
     if (ev.key === 'Enter') {
       const focused = remoteEntryByName(focusedRemoteName);
-      if (focused?.kind === 'Dir') {
+      if (focused) {
         ev.preventDefault();
         void enter(focused);
       }
@@ -823,22 +1211,20 @@
     }
   }
 
-  async function openRemoteMenu(entry: SftpEntry, ev: MouseEvent) {
+  function openRemoteMenu(entry: SftpEntry | null, ev: MouseEvent) {
     ev.preventDefault();
     ev.stopPropagation();
     remotePaneEl?.focus({ preventScroll: true });
     rememberRemoteActionPosition(ev);
-    if (!selectedRemoteNames.has(entry.name)) selectRemoteEntry(entry);
-    focusedRemoteName = entry.name;
+    if (entry) {
+      if (!selectedRemoteNames.has(entry.name)) selectRemoteEntry(entry);
+      focusedRemoteName = entry.name;
+    }
     remoteMenuEntry = entry;
     remoteMenuX = ev.clientX;
     remoteMenuY = ev.clientY;
-    remoteMenuOpen = true;
-    await tick();
-    const clamped = clampMenuToViewport(remoteMenuX, remoteMenuY, remoteMenuEl);
-    remoteMenuX = clamped.x;
-    remoteMenuY = clamped.y;
     lastRemoteActionPosition = { x: remoteMenuX, y: remoteMenuY };
+    remoteMenuOpen = true;
   }
 
   function closeRemoteMenu() {
@@ -853,27 +1239,35 @@
       onError(i18n.t('sftp.crossTransferUnavailable'));
       return;
     }
-    const destPath = joinPath(cwd, payload.name);
-    if (onRemoteCrossTransfer) {
-      onRemoteCrossTransfer({
-        sourceSessionId: payload.sourceSessionId,
-        sourceLabel: payload.sourceLabel,
-        sourceProfile: payload.sourceProfile,
-        sourcePath: payload.path,
-        sourceKind: payload.kind,
-        sourceSize: payload.size,
-        destSessionId: sessionId,
-        destLabel: target?.name ?? i18n.t('sftp.sshSession'),
-        destProfile: target?.ssh,
-        destDir: cwd,
-        destPath,
-        name: payload.name,
-      });
-      return;
+    for (const item of normalizeRemoteDragItems(payload)) {
+      const destPath = joinPath(cwd, item.name);
+      if (onRemoteCrossTransfer) {
+        onRemoteCrossTransfer({
+          sourceSessionId: payload.sourceSessionId,
+          sourceLabel: payload.sourceLabel,
+          sourceProfile: payload.sourceProfile,
+          sourcePath: item.path,
+          sourceKind: item.kind,
+          sourceSize: item.size,
+          destSessionId: sessionId,
+          destLabel: target?.name ?? i18n.t('sftp.sshSession'),
+          destProfile: target?.ssh,
+          destDir: cwd,
+          destPath,
+          name: item.name,
+        });
+      } else {
+        try {
+          fileService.queue.enqueue({
+            name: item.name,
+            source: { kind: 'remote', sessionId: payload.sourceSessionId, profileId: payload.sourceProfileId, path: item.path, label: payload.sourceLabel },
+            destination: { kind: 'remote', sessionId, path: destPath, profileId: profile?.id ?? source?.profileId },
+            entryKind: item.kind,
+            size: item.size,
+          });
+        } catch (e) { onError(String(e)); }
+      }
     }
-    try {
-      fileService.queue.enqueue({ name: payload.name, source: { kind: 'remote', sessionId: payload.sourceSessionId, path: payload.path, label: payload.sourceLabel }, destination: { kind: 'remote', sessionId, path: destPath, profileId: profile?.id ?? source?.profileId }, entryKind: payload.kind, size: payload.size });
-    } catch (e) { onError(String(e)); }
   }
 
   async function sendEntryToSession(entry: SftpEntry, dest: RegisteredSftpSession) {
@@ -931,6 +1325,183 @@
     clearTransferSelection();
   }
 
+  function pauseSelectedTransfers() {
+    fileService.queue.pauseMany(selectedTransferIds);
+  }
+
+  function resumeSelectedTransfers() {
+    fileService.queue.resumeMany(selectedTransferIds);
+  }
+
+  function cancelSelectedTransfers() {
+    for (const id of selectedTransferIds) fileService.queue.cancel(id);
+  }
+
+  function retrySelectedTransfers() {
+    const { failed } = fileService.queue.retryMany(selectedTransferIds);
+    if (failed > 0) onError(fileMessage('interrupted'));
+  }
+
+  async function openRemoteExternally(
+    entry: SftpEntry,
+    openMode: 'default' | 'open_with' | 'editor',
+    explicitCommand?: string,
+  ) {
+    if (!sessionId || entry.kind !== 'File') return;
+    if (!isDesktopRuntime()) {
+      onError(i18n.t('sftp.localCopyNeedsNative'));
+      return;
+    }
+    let editorCommand = explicitCommand;
+    if (openMode === 'editor' && !editorCommand) {
+      editorCommand = sftpSettings.resolvePreferredEditor()?.command;
+      if (!editorCommand) {
+        onError(i18n.t('sftp.configureEditorHint'));
+        return;
+      }
+    }
+    try {
+      await rpc.call('sftp.openRemoteEdit', {
+        id: sessionId,
+        remote_path: joinPath(cwd, entry.name),
+        open_mode: openMode,
+        editor_command: editorCommand ?? null,
+        auto_sync: sftpSettings.interaction.externalEditAutoSync,
+      });
+    } catch (e) {
+      onError((e as Error).message);
+    }
+  }
+
+  function copyRemoteToClipboard(targets: SftpEntry[]) {
+    if (!sessionId || targets.length === 0) return;
+    sftpClipboard.copy({
+      endpoint: 'remote',
+      baseDir: cwd,
+      sessionId,
+      profileId: profile?.id ?? source?.profileId,
+      label: target?.name ?? i18n.t('sftp.sshSession'),
+      profile: target?.ssh,
+      items: targets
+        .filter((e) => e.kind === 'File' || e.kind === 'Dir')
+        .map((e) => ({
+          path: joinPath(cwd, e.name),
+          name: e.name,
+          kind: e.kind === 'Dir' ? 'Dir' : 'File',
+          size: e.size,
+        })),
+    });
+  }
+
+  async function pasteClipboardHere() {
+    if (!sessionId || !sftpClipboard.payload) return;
+    try {
+      await pasteClipboardItems({
+        clipboard: sftpClipboard.payload,
+        destination: {
+          kind: 'remote',
+          dir: cwd,
+          sessionId,
+          profileId: profile?.id ?? source?.profileId,
+          label: target?.name ?? i18n.t('sftp.sshSession'),
+        },
+        rpc,
+        queue: fileService.queue,
+        onRemoteRefresh: refresh,
+      });
+    } catch (e) {
+      onError((e as Error).message);
+    }
+  }
+
+  async function compressRemoteEntries(targets: SftpEntry[], format: 'tar_gz' | 'zip') {
+    if (!sessionId || targets.length === 0) return;
+    const ext = format === 'zip' ? '.zip' : '.tar.gz';
+    const baseName = targets.length === 1 ? `${targets[0]!.name}${ext}` : `archive${ext}`;
+    const name = await appPrompt(i18n.t('sftp.compressPrompt'), {
+      defaultValue: baseName,
+      position: focusedDialogPosition(),
+    });
+    if (!name || validateEntryName(name)) {
+      if (name !== null) onError(i18n.t('sftp.invalidName'));
+      return;
+    }
+    try {
+      await rpc.call('sftp.compress', {
+        id: sessionId,
+        base_dir: cwd,
+        names: targets.map((t) => t.name),
+        archive_name: name.trim(),
+        format,
+      });
+      await refresh();
+    } catch (e) {
+      onError((e as Error).message);
+    }
+  }
+
+  async function extractRemoteArchive(entry: SftpEntry) {
+    if (!sessionId) return;
+    try {
+      await rpc.call('sftp.extract', {
+        id: sessionId,
+        archive_path: joinPath(cwd, entry.name),
+        dest_dir: cwd,
+      });
+      await refresh();
+    } catch (e) {
+      onError((e as Error).message);
+    }
+  }
+
+  async function applyChownMany(targets: SftpEntry[], preset?: string) {
+    if (!sessionId || targets.length === 0) return;
+    let owner = preset;
+    if (!owner) {
+      const raw = await appPrompt(i18n.t('sftp.chownPrompt'), {
+        defaultValue: targets[0]?.owner ?? '',
+        position: focusedDialogPosition(),
+      });
+      if (raw === null || !sessionId) return;
+      owner = raw.trim();
+    }
+    if (!owner) return;
+    try {
+      await rpc.call('sftp.chown', {
+        id: sessionId,
+        paths: targets.map((t) => joinPath(cwd, t.name)),
+        owner,
+      });
+      await refresh();
+    } catch (e) {
+      onError((e as Error).message);
+    }
+  }
+
+  async function applyChgrpMany(targets: SftpEntry[], preset?: string) {
+    if (!sessionId || targets.length === 0) return;
+    let group = preset;
+    if (!group) {
+      const raw = await appPrompt(i18n.t('sftp.chgrpPrompt'), {
+        defaultValue: '',
+        position: focusedDialogPosition(),
+      });
+      if (raw === null || !sessionId) return;
+      group = raw.trim();
+    }
+    if (!group) return;
+    try {
+      await rpc.call('sftp.chgrp', {
+        id: sessionId,
+        paths: targets.map((t) => joinPath(cwd, t.name)),
+        group,
+      });
+      await refresh();
+    } catch (e) {
+      onError((e as Error).message);
+    }
+  }
+
   function startInlineRename(e: SftpEntry) {
     if (loading) return;
     selectRemoteEntry(e);
@@ -947,8 +1518,8 @@
     const nextName = renameDraft.trim();
     renamingName = null;
     if (!sessionId || !nextName || nextName === prevName) return;
-    if (nextName.includes('/')) {
-      onError('rename: name must not contain /');
+    if (validateEntryName(nextName)) {
+      onError(i18n.t('sftp.invalidName'));
       return;
     }
     try {
@@ -963,25 +1534,463 @@
     }
   }
 
-  function runRemoteMenuAction(fn: (entry: SftpEntry) => void) {
-    return (ev: MouseEvent) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const entry = remoteMenuEntry;
-      closeRemoteMenu();
-      if (entry) fn(entry);
-    };
-  }
-
   async function mkdirHere() {
     if (!sessionId) return;
     const name = await appPrompt(i18n.t('sftp.mkdirPrompt'), { position: focusedDialogPosition() });
-    if (!name) return;
+    if (name === null || !sessionId) return;
+    if (validateEntryName(name)) {
+      onError(i18n.t('sftp.invalidName'));
+      return;
+    }
     try {
-      await rpc.call('sftp.mkdir', { id: sessionId, path: joinPath(cwd, name) });
+      await rpc.call('sftp.mkdir', { id: sessionId, path: joinPath(cwd, name.trim()) });
       await refresh();
     } catch (e) {
       onError((e as Error).message);
+    }
+  }
+
+  async function createFileHere() {
+    if (!sessionId) return;
+    const name = await appPrompt(i18n.t('sftp.newFilePrompt'), { position: focusedDialogPosition() });
+    if (name === null || !sessionId) return;
+    if (validateEntryName(name)) {
+      onError(i18n.t('sftp.invalidName'));
+      return;
+    }
+    try {
+      await rpc.call('sftp.createFile', { id: sessionId, path: joinPath(cwd, name.trim()) });
+      await refresh();
+    } catch (e) {
+      onError((e as Error).message);
+    }
+  }
+
+  async function createSymlinkHere() {
+    if (!sessionId) return;
+    const linkName = await appPrompt(i18n.t('sftp.symlinkNamePrompt'), { position: focusedDialogPosition() });
+    if (linkName === null || !sessionId) return;
+    if (validateEntryName(linkName)) {
+      onError(i18n.t('sftp.invalidName'));
+      return;
+    }
+    const targetPath = await appPrompt(i18n.t('sftp.symlinkTargetPrompt'), { position: focusedDialogPosition() });
+    const trimmedTarget = targetPath?.trim();
+    if (!trimmedTarget || !sessionId) return;
+    try {
+      await rpc.call('sftp.symlink', {
+        id: sessionId,
+        target: trimmedTarget,
+        link_path: joinPath(cwd, linkName.trim()),
+      });
+      await refresh();
+    } catch (e) {
+      onError((e as Error).message);
+    }
+  }
+
+  async function applyChmodMany(targets: SftpEntry[], spec: string) {
+    if (!sessionId) return;
+    const valid = targets.filter((t) => t.kind !== 'Symlink');
+    if (valid.length === 0) return;
+    const refEntry = valid[0]!;
+    let customSpec = spec;
+    if (spec === 'custom') {
+      const def = (refEntry.mode & 0o7777).toString(8).padStart(3, '0');
+      const raw = await appPrompt(i18n.t('sftp.chmodPrompt'), { defaultValue: def, position: focusedDialogPosition() });
+      if (raw === null || !sessionId) return;
+      customSpec = raw;
+    }
+    try {
+      if (customSpec === 'u+x' || customSpec === 'a+x') {
+        for (const item of valid) {
+          const mode = parseChmodInput(customSpec, item.mode);
+          if (mode === null) {
+            onError(i18n.t('sftp.chmodInvalid'));
+            return;
+          }
+          await rpc.call('sftp.chmod', { id: sessionId, path: joinPath(cwd, item.name), mode });
+        }
+      } else {
+        const mode = parseChmodInput(customSpec, refEntry.mode);
+        if (mode === null) {
+          onError(i18n.t('sftp.chmodInvalid'));
+          return;
+        }
+        await rpc.call('sftp.chmodBatch', {
+          id: sessionId,
+          paths: valid.map((item) => joinPath(cwd, item.name)),
+          mode,
+        });
+      }
+      await refresh();
+    } catch (e) {
+      onError((e as Error).message);
+    }
+  }
+
+  async function copyLocation(entry: SftpEntry | null, part: 'full' | 'name') {
+    const full = entry ? joinPath(cwd, entry.name) : cwd;
+    const name = entry ? entry.name : (cwd.split('/').filter(Boolean).pop() ?? '/');
+    try {
+      await navigator.clipboard.writeText(part === 'full' ? full : name);
+    } catch (e) {
+      onError((e as Error).message);
+    }
+  }
+
+  function openInTerminalFor(entry?: SftpEntry | null) {
+    if (!onOpenInTerminal || !target) return;
+    const targetDir = entry?.kind === 'Dir' ? joinPath(cwd, entry.name) : cwd;
+    onOpenInTerminal({
+      kind: 'remote',
+      profileId: profile?.id ?? source?.profileId,
+      source: { name: target.name, ssh: target.ssh },
+      cwd: targetDir,
+      sudo: sudoMode,
+    });
+  }
+
+  const remoteContextItems = $derived.by((): SftpMenuItem[] => {
+    const entry = remoteMenuEntry;
+    const selected = selectedRemoteEntries();
+    const targets = entry
+      ? (selected.length > 1 && selected.some((item) => item.name === entry.name) ? selected : [entry])
+      : [];
+    const multi = targets.length > 1;
+    const list: SftpMenuItem[] = [];
+    const preferredEditor = sftpSettings.resolvePreferredEditor();
+    const vscodeEditor = sftpSettings.resolveVsCodeEditor();
+
+    if (entry) {
+      if (!multi && (entry.kind === 'Dir' || entry.kind === 'Symlink')) {
+        list.push({
+          kind: 'action',
+          id: 'rctx-open',
+          label: i18n.t('sftp.contextOpen'),
+          icon: Folder,
+          shortcut: '↵',
+          onSelect: () => { void enter(entry); },
+        });
+        if (entry.kind === 'Dir' && onOpenInNewTab) {
+          list.push({
+            kind: 'action',
+            id: 'rctx-new-tab',
+            label: i18n.t('sftp.openInNewTab'),
+            icon: Folder,
+            shortcut: 'Shift+↵',
+            onSelect: () => onOpenInNewTab?.(joinPath(cwd, entry.name)),
+          });
+        }
+      } else if (targets.some((item) => item.kind === 'File' || item.kind === 'Dir')) {
+        list.push({
+          kind: 'action',
+          id: 'rctx-download-top',
+          label: multi
+            ? i18n.t('sftp.contextDownloadSelected', { count: targets.length })
+            : entry.kind === 'Dir'
+              ? i18n.t('common.downloadFolder')
+              : i18n.t('sftp.contextDownload'),
+          icon: Download,
+          shortcut: 'Ctrl+D',
+          onSelect: () => { void downloadEntries(targets); },
+        });
+      }
+
+      if (!multi && entry.kind === 'File' && isDesktopRuntime()) {
+        list.push(
+          ...buildExternalOpenMenuItems({
+            idPrefix: 'rctx-remote',
+            preferredEditor,
+            vscodeEditor,
+            isDir: false,
+            onOpenDefault: () => { void openRemoteExternally(entry, 'default'); },
+            onOpenWith: () => { void openRemoteExternally(entry, 'open_with'); },
+            onEditWithPreferred: () => { void openRemoteExternally(entry, 'editor'); },
+            onOpenInVsCodeFile: vscodeEditor
+              ? () => { void openRemoteExternally(entry, 'editor', vscodeEditor.command); }
+              : undefined,
+          }),
+        );
+      }
+
+      if (!multi && entry.kind === 'File' && isLikelyTextEditable(entry.name, entry.size, TEXT_EDIT_MAX_BYTES)) {
+        list.push({
+          kind: 'action',
+          id: 'rctx-builtin-edit',
+          label: i18n.t('sftp.contextBuiltinEdit'),
+          icon: FileText,
+          onSelect: () => { void openTextEditor(entry); },
+        });
+      }
+    }
+
+    if (canOpenTerminal) {
+      const showRunScript = !multi && entry && entry.kind === 'File' && isScriptFilename(entry.name, entry.mode);
+      list.push({
+        kind: 'action',
+        id: 'rctx-terminal',
+        label: showRunScript ? i18n.t('sftp.runScriptInTerminal') : i18n.t('sftp.openInTerminal'),
+        icon: showRunScript ? Terminal : SquareTerminal,
+        shortcut: 'Ctrl+T',
+        onSelect: () => openInTerminalFor(entry),
+      });
+    }
+    list.push({
+      kind: 'action',
+      id: 'rctx-sudo',
+      label: sudoMode ? i18n.t('sftp.exitRoot') : i18n.t('sftp.openAsRoot'),
+      icon: Shield,
+      shortcut: 'Shift+R',
+      checked: sudoMode,
+      onSelect: () => {
+        if (sudoMode) void reconnect(false, cwd);
+        else void openAsRoot(entry?.kind === 'Dir' ? joinPath(cwd, entry.name) : cwd);
+      },
+    });
+    list.push({ kind: 'separator', id: 'rctx-sep-1' });
+    if (entry && sessionId) {
+      list.push({
+        kind: 'action',
+        id: 'rctx-copy-files',
+        label: i18n.t('sftp.contextCopy'),
+        icon: Copy,
+        shortcut: 'Ctrl+C',
+        onSelect: () => copyRemoteToClipboard(targets),
+      });
+    }
+    const fullLoc = entry ? joinPath(cwd, entry.name) : cwd;
+    const baseLoc = entry ? entry.name : (cwd.split('/').filter(Boolean).pop() ?? '/');
+    list.push({
+      kind: 'submenu',
+      id: 'rctx-copy',
+      label: i18n.t('sftp.copyLocation'),
+      icon: Copy,
+      items: [
+        {
+          kind: 'action',
+          id: 'rctx-copy-full',
+          label: fullLoc,
+          shortcut: 'Ctrl+Alt+C',
+          onSelect: () => { void copyLocation(entry, 'full'); },
+        },
+        {
+          kind: 'action',
+          id: 'rctx-copy-name',
+          label: baseLoc,
+          shortcut: 'Ctrl+Shift+C',
+          onSelect: () => { void copyLocation(entry, 'name'); },
+        },
+      ],
+    });
+    if (sftpClipboard.payload && sessionId) {
+      list.push({
+        kind: 'action',
+        id: 'rctx-paste-files',
+        label: i18n.t('sftp.contextPaste'),
+        icon: Clipboard,
+        shortcut: 'Ctrl+V',
+        onSelect: () => { void pasteClipboardHere(); },
+      });
+    }
+    if (entry && (entry.kind === 'Dir' || multi)) {
+      list.push({
+        kind: 'action',
+        id: 'rctx-download',
+        label: multi
+          ? i18n.t('sftp.contextDownloadSelected', { count: targets.length })
+          : i18n.t('common.downloadFolder'),
+        icon: Download,
+        shortcut: 'Ctrl+D',
+        onSelect: () => { void downloadEntries(targets); },
+      });
+    }
+    if (sessionId && entry) {
+      list.push({
+        kind: 'submenu',
+        id: 'rctx-compress',
+        label: i18n.t('sftp.compressMenu'),
+        icon: Archive,
+        items: [
+          {
+            kind: 'action',
+            id: 'rctx-compress-targz',
+            label: i18n.t('sftp.compressTarGz'),
+            onSelect: () => { void compressRemoteEntries(targets, 'tar_gz'); },
+          },
+          {
+            kind: 'action',
+            id: 'rctx-compress-zip',
+            label: i18n.t('sftp.compressZip'),
+            onSelect: () => { void compressRemoteEntries(targets, 'zip'); },
+          },
+        ],
+      });
+      if (!multi && entry.kind === 'File' && isArchiveFilename(entry.name)) {
+        list.push({
+          kind: 'action',
+          id: 'rctx-extract',
+          label: i18n.t('sftp.extractHere'),
+          icon: Archive,
+          onSelect: () => { void extractRemoteArchive(entry); },
+        });
+      }
+    }
+    if (sessionId) {
+      list.push({
+        kind: 'submenu',
+        id: 'rctx-new',
+        label: i18n.t('sftp.newMenu'),
+        icon: FolderPlus,
+        items: [
+          { kind: 'action', id: 'rctx-new-file', label: i18n.t('sftp.newFile'), icon: FilePlus, onSelect: () => { void createFileHere(); } },
+          { kind: 'action', id: 'rctx-new-dir', label: i18n.t('sftp.newFolder'), icon: FolderPlus, onSelect: () => { void mkdirHere(); } },
+          { kind: 'action', id: 'rctx-new-symlink', label: i18n.t('sftp.newSymlink'), icon: Link2, onSelect: () => { void createSymlinkHere(); } },
+        ],
+      });
+    }
+    if (entry) {
+      if (!multi) {
+        list.push({
+          kind: 'action',
+          id: 'rctx-rename',
+          label: i18n.t('sftp.contextRename'),
+          icon: Pencil,
+          shortcut: 'F2',
+          onSelect: () => startInlineRename(entry),
+        });
+      }
+      const chmodTargets = targets.filter((t) => t.kind !== 'Symlink');
+      const canRelPlusX = chmodTargets.some((t) => (t.mode & 0o7777) > 0);
+      const presets = ['400', '600', '644', '700', '755', '777', 'u+x', 'a+x'] as const;
+      list.push({
+        kind: 'submenu',
+        id: 'rctx-chmod',
+        label: i18n.t('sftp.chmod'),
+        icon: Shield,
+        disabled: chmodTargets.length === 0,
+        items: [
+          ...presets.map((spec) => ({
+            kind: 'action' as const,
+            id: `rctx-chmod-${spec}`,
+            label: spec,
+            disabled: (spec === 'u+x' || spec === 'a+x') && !canRelPlusX,
+            onSelect: () => { void applyChmodMany(chmodTargets, spec); },
+          })),
+          { kind: 'separator', id: 'rctx-chmod-sep' },
+          {
+            kind: 'action',
+            id: 'rctx-chmod-custom',
+            label: i18n.t('sftp.chmodCustom'),
+            onSelect: () => { void applyChmodMany(chmodTargets, 'custom'); },
+          },
+        ],
+      });
+      const commonOwners = [...new Set(['root', target?.ssh.user, entry.owner].filter((v): v is string => Boolean(v && v.trim())))];
+      list.push({
+        kind: 'submenu',
+        id: 'rctx-chown',
+        label: i18n.t('sftp.chown'),
+        icon: UserCog,
+        items: [
+          ...commonOwners.map((owner) => ({
+            kind: 'action' as const,
+            id: `rctx-chown-${owner}`,
+            label: owner,
+            onSelect: () => { void applyChownMany(targets, owner); },
+          })),
+          ...(commonOwners.length > 0 ? [{ kind: 'separator' as const, id: 'rctx-chown-sep' }] : []),
+          {
+            kind: 'action',
+            id: 'rctx-chown-custom',
+            label: i18n.t('sftp.custom'),
+            onSelect: () => { void applyChownMany(targets); },
+          },
+        ],
+      });
+      const commonGroups = [...new Set(['root', 'users', 'staff', target?.ssh.user].filter((v): v is string => Boolean(v && v.trim())))];
+      list.push({
+        kind: 'submenu',
+        id: 'rctx-chgrp',
+        label: i18n.t('sftp.chgrp'),
+        icon: Users,
+        items: [
+          ...commonGroups.map((grp) => ({
+            kind: 'action' as const,
+            id: `rctx-chgrp-${grp}`,
+            label: grp,
+            onSelect: () => { void applyChgrpMany(targets, grp); },
+          })),
+          { kind: 'separator', id: 'rctx-chgrp-sep' },
+          {
+            kind: 'action',
+            id: 'rctx-chgrp-custom',
+            label: i18n.t('sftp.custom'),
+            onSelect: () => { void applyChgrpMany(targets); },
+          },
+        ],
+      });
+      if (!multi && otherSftpSessions.length > 0) {
+        list.push({
+          kind: 'submenu',
+          id: 'rctx-send',
+          label: i18n.t('sftp.sendToSessionTitle'),
+          icon: ExternalLink,
+          items: otherSftpSessions.map((dest) => ({
+            kind: 'action',
+            id: `rctx-send-${dest.registryId}`,
+            label: i18n.t('sftp.sendToSession', { label: dest.label }),
+            icon: ExternalLink,
+            onSelect: () => { void sendEntryToSession(entry, dest); },
+          })),
+        });
+      }
+      list.push({ kind: 'separator', id: 'rctx-sep-2' });
+      list.push({
+        kind: 'action',
+        id: 'rctx-delete',
+        label: multi ? i18n.t('sftp.contextDeleteSelected', { count: targets.length }) : i18n.t('sftp.contextDelete'),
+        icon: Trash2,
+        shortcut: 'Delete',
+        danger: true,
+        onSelect: () => { void removeEntries(targets); },
+      });
+    }
+    return list;
+  });
+
+  async function downloadEntries(targets: SftpEntry[], preferConfiguredDir = false) {
+    if (!sessionId || targets.length === 0) return;
+    if (targets.length === 1 && !preferConfiguredDir) {
+      await downloadEntry(targets[0]!);
+      return;
+    }
+    const valid = targets.filter((t) => t.kind === 'File' || t.kind === 'Dir');
+    if (valid.length === 0) return;
+    if (!isDesktopRuntime()) {
+      for (const t of valid) {
+        if (t.kind === 'File') await downloadEntry(t);
+      }
+      return;
+    }
+    let baseDir: string | null | undefined = oppositeLocalPath || defaultDownloadDir || null;
+    if (!baseDir && valid.length === 1 && valid[0]!.kind === 'File') {
+      await downloadEntry(valid[0]!);
+      return;
+    }
+    if (!baseDir) {
+      baseDir = await pickDirectoryPath();
+    }
+    if (!baseDir) return;
+    lastDownloadPath = baseDir;
+    for (const item of valid) {
+      fileService.queue.enqueue({
+        name: item.name,
+        source: { kind: 'remote', sessionId, profileId: profile?.id ?? source?.profileId, path: joinPath(cwd, item.name), label: target?.name },
+        destination: { kind: 'local', path: joinLocalPath(baseDir, item.name) },
+        entryKind: item.kind === 'Dir' ? 'Dir' : 'File',
+        size: item.size,
+      });
     }
   }
 
@@ -1125,13 +2134,12 @@
 
   async function jumpTo(p: string) {
     if (loading) return;
-    cwd = p;
-    clearRemoteSelection();
-    await refresh();
+    await navigateTo(p);
   }
 
   function toggleSudoMode() {
-    void reconnect(!sudoMode);
+    if (sudoMode) void reconnect(false, cwd);
+    else void openAsRoot(cwd);
   }
 
   async function chooseDownloadDir() {
@@ -1158,6 +2166,7 @@
   }
 
   onMount(() => {
+    void sftpSettings.ensureLoaded(rpc);
     const unsubscribe = fileService.queue.subscribe(() => { sharedTasks = fileService.queue.tasks.map(t => ({ ...t })); });
     void (async () => {
       await loadSftpSettings();
@@ -1167,6 +2176,7 @@
   });
 
   onDestroy(() => {
+    remoteMarquee.destroy();
     sftpSessionRegistry.unregister(registryId);
     destroyed = true;
     connectSeq++;
@@ -1181,6 +2191,7 @@
     : 'h-full w-full min-w-0 bg-[var(--color-panel)]'}
   data-aerotab-modal={mode === 'modal' ? '' : undefined}
   data-aerotab-focus-zone=""
+  data-aerotab-sftp-pane=""
   role={mode === 'modal' ? 'dialog' : 'complementary'}
   aria-modal={mode === 'modal'}
   aria-label={i18n.t('sftp.aria')}
@@ -1190,89 +2201,61 @@
       ? 'panel w-full max-w-[min(1200px,96vw)] h-full max-h-[720px] flex flex-col overflow-hidden'
       : 'h-full w-full flex flex-col overflow-hidden bg-[var(--color-panel)]'}"
   >
-    <header class="flex flex-col gap-0.5 px-4 py-2 border-b border-[var(--color-border-soft)]">
-      <div class="flex items-center gap-2 min-w-0">
-        <div class="text-[var(--color-accent)] font-semibold text-[13px] shrink-0">SFTP</div>
-        <div class="min-w-0 flex-1">
-          <div class="text-[14px] text-[var(--color-fg)] truncate">{target?.name ?? i18n.t('sftp.sshSession')}</div>
-          {#if target}
-            <div class="text-[12px] font-mono text-[var(--color-fg-muted)] truncate">{profileEndpointLabel({ name: target.name, kind: 'ssh', ssh: target.ssh } as StoredProfile)}</div>
+    {#if !embedded}
+      <header class="flex flex-col gap-0.5 px-4 py-2 border-b border-[var(--color-border-soft)]">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="text-[var(--color-accent)] font-semibold text-[13px] shrink-0">SFTP</div>
+          <div class="min-w-0 flex-1">
+            <div class="text-[14px] text-[var(--color-fg)] truncate">{target?.name ?? i18n.t('sftp.sshSession')}</div>
+            {#if target}
+              <div class="text-[12px] font-mono text-[var(--color-fg-muted)] truncate">{profileEndpointLabel({ name: target.name, kind: 'ssh', ssh: target.ssh } as StoredProfile)}</div>
+            {/if}
+          </div>
+          <button
+            type="button"
+            class="px-2 py-0.5 rounded text-[12px] border {sudoMode ? 'border-[var(--color-accent)] text-[var(--color-accent)] bg-[var(--color-accent-soft)]' : 'border-[var(--color-border-soft)] text-[var(--color-fg-muted)] hover:text-[var(--color-fg)]'}"
+            onclick={toggleSudoMode}
+            title={i18n.t('sftp.toggleSudo')}
+            aria-pressed={sudoMode}
+          >sudo</button>
+          <div class="ml-auto flex items-center gap-1 shrink-0">
+          {#if onPopOut}
+            <button
+              type="button"
+              class="btn-ghost p-1"
+              onclick={() => onPopOut(sudoMode)}
+              title={i18n.t('sftp.openWindow')}
+              aria-label={i18n.t('sftp.openWindow')}
+            >
+              <ExternalLink size={14} />
+            </button>
           {/if}
+          {#if mode === 'dock' && onCollapse}
+            <button
+              type="button"
+              class="btn-ghost p-1"
+              onclick={onCollapse}
+              title={i18n.t('sftp.collapseDock')}
+              aria-label={i18n.t('sftp.collapseDock')}
+            >
+              <PanelRightClose size={14} />
+            </button>
+          {/if}
+          <button
+            type="button"
+            class="btn-ghost p-1"
+            onclick={onClose}
+            aria-label={i18n.t('common.close')}
+          >
+            <X size={14} />
+          </button>
         </div>
-        <button
-          type="button"
-          class="px-2 py-0.5 rounded text-[12px] border {sudoMode ? 'border-[var(--color-accent)] text-[var(--color-accent)] bg-[var(--color-accent-soft)]' : 'border-[var(--color-border-soft)] text-[var(--color-fg-muted)] hover:text-[var(--color-fg)]'}"
-          onclick={toggleSudoMode}
-          title={i18n.t('sftp.toggleSudo')}
-          aria-pressed={sudoMode}
-        >sudo</button>
-        <div class="ml-auto flex items-center gap-1 shrink-0">
-        {#if onPopOut}
-          <button
-            type="button"
-            class="btn-ghost p-1"
-            onclick={() => onPopOut(sudoMode)}
-            title={i18n.t('sftp.openWindow')}
-            aria-label={i18n.t('sftp.openWindow')}
-          >
-            <ExternalLink size={14} />
-          </button>
+        </div>
+        {#if mode === 'dock'}
+          <div class="text-[12px] text-[var(--color-fg-muted)]">{i18n.t('sftp.independentConnection')}</div>
         {/if}
-        {#if mode === 'dock' && onCollapse}
-          <button
-            type="button"
-            class="btn-ghost p-1"
-            onclick={onCollapse}
-            title={i18n.t('sftp.collapseDock')}
-            aria-label={i18n.t('sftp.collapseDock')}
-          >
-            <PanelRightClose size={14} />
-          </button>
-        {/if}
-        <button
-          type="button"
-          class="btn-ghost p-1"
-          onclick={onClose}
-          aria-label={i18n.t('common.close')}
-        >
-          <X size={14} />
-        </button>
-      </div>
-      </div>
-      {#if mode === 'dock'}
-        <div class="text-[12px] text-[var(--color-fg-muted)]">{i18n.t('sftp.independentConnection')}</div>
-      {/if}
-    </header>
-
-    <div class="sftp-path-toolbar flex items-center gap-1 px-3 py-1.5 border-b border-[var(--color-border-soft)] text-[14px]">
-      <button type="button" class="toolbtn" onclick={goHome} title={i18n.t('common.home')}><Home size={13} /></button>
-      <button type="button" class="toolbtn" onclick={goUp} title={i18n.t('common.up')}><ArrowUp size={13} /></button>
-      <button type="button" class="toolbtn" onclick={refresh} title={i18n.t('common.refresh')}><RefreshCw size={13} /></button>
-      <div class="sftp-breadcrumbs mx-2 flex items-center gap-0.5 text-[var(--color-fg-muted)] min-w-0" title={cwd}>
-        {#each breadcrumbs as bc, i (i)}
-          {#if i > 0}<ChevronRight size={11} class="text-[var(--color-border)]" />{/if}
-          <button
-            type="button"
-            class="hover:text-[var(--color-accent)] px-1"
-            onclick={() => jumpTo(bc.path)}
-          >{bc.label}</button>
-        {/each}
-      </div>
-      <div class="ml-auto flex items-center gap-1">
-        {#if preparingTransfers}
-          <Loader2 size={13} class="text-[var(--color-accent)] animate-spin mr-1" />
-        {/if}
-        <button type="button" class="toolbtn" onclick={mkdirHere} title={i18n.t('sftp.newFolder')}>
-          <FolderPlus size={13} />
-        </button>
-        <button type="button" class="toolbtn" onclick={uploadFile} title={i18n.t('common.upload')}>
-          <Upload size={13} />
-        </button>
-        <button type="button" class="toolbtn" onclick={uploadFolder} title={i18n.t('common.uploadFolder')}>
-          <FolderUp size={13} />
-        </button>
-      </div>
-    </div>
+      </header>
+    {/if}
 
     {#if listError}
       <div class="sftp-list-error mx-3 mt-2 px-3 py-2 rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10
@@ -1289,14 +2272,15 @@
       {#if showLocalPaneEffective}
         <div style={`width:${localWidth}px;max-width:70%;`} class="shrink-0 min-w-0 flex flex-col min-h-0">
           <SftpLocalPane
+            {rpc}
             cwd={localCwd}
             entries={localEntries}
             loading={localLoading}
             listError={localListError}
+            oppositeRemote={sessionId ? { sessionId, profileId: profile?.id ?? source?.profileId, cwd, label: target?.name } : null}
             onRefresh={() => { void refreshLocal(); }}
             onNavigate={(p) => { void navigateLocal(p); }}
             onGoUp={() => { void localGoUp(); }}
-            onGoHome={() => { void localGoHome(); }}
             onDragOverPane={preventDragDefaults}
             onDropRemote={(e) => { void handleLocalPaneDrop(e); }}
             onDropFiles={(e) => { void handleLocalOsFileDrop(e); }}
@@ -1315,23 +2299,117 @@
         onkeydown={onRemotePaneKeydown}
         ondragover={preventDragDefaults}
         ondrop={(e) => { if (!loading) void handleRemotePaneDrop(e); }}
+        oncontextmenu={(e) => { openRemoteMenu(null, e); }}
       >
-        <div class="px-2 py-1 shell-section-title border-b border-[var(--color-border-soft)]">
-          {i18n.t('sftp.remotePane')}
-        </div>
-        <div class="relative flex-1 min-h-0 overflow-y-auto {loading && entries.length > 0 ? 'pointer-events-none opacity-70' : ''}">
+        {#if !embedded}
+          <div class="px-2 py-1 shell-section-title border-b border-[var(--color-border-soft)] flex items-center justify-between">
+            <span>{i18n.t('sftp.remotePane')}</span>
+            {#if preparingTransfers}
+              <Loader2 size={13} class="text-[var(--color-accent)] animate-spin" />
+            {/if}
+          </div>
+        {/if}
+
+        <SftpPaneToolbar
+          bind:this={toolbarRef}
+          {cwd}
+          {breadcrumbs}
+          {canBack}
+          {canForward}
+          {loading}
+          pinned={isCurrentPinned}
+          {pinnedPaths}
+          {recentPaths}
+          {filterOpen}
+          {filterQuery}
+          isRemote={true}
+          {sudoMode}
+          {canOpenTerminal}
+          canOpenNewTab={Boolean(onOpenInNewTab)}
+          canCreateFile={Boolean(sessionId)}
+          showUploads={true}
+          onBack={() => stepHistory('back')}
+          onForward={() => stepHistory('forward')}
+          onGoUp={() => { void goUp(); }}
+          onNavigate={(p) => { void jumpTo(p); }}
+          onRefresh={() => { void refresh(); }}
+          onTogglePin={() => {
+            if (endpointPinKey && cwd) {
+              togglePinnedPath(endpointPinKey, cwd);
+              pinRevision += 1;
+            }
+          }}
+          onToggleFilter={() => {
+            filterOpen = !filterOpen;
+            if (!filterOpen) filterQuery = '';
+          }}
+          onFilterChange={(q) => { filterQuery = q; }}
+          onOpenTerminal={() => openInTerminalFor(null)}
+          onOpenNewTab={() => onOpenInNewTab?.(cwd)}
+          onToggleSudo={toggleSudoMode}
+          onCopyFullPath={() => { void copyLocation(null, 'full'); }}
+          onCopyName={() => { void copyLocation(null, 'name'); }}
+          onNewFile={() => { void createFileHere(); }}
+          onNewDir={() => { void mkdirHere(); }}
+          onNewSymlink={() => { void createSymlinkHere(); }}
+          onUploadFile={() => { void uploadFile(); }}
+          onUploadFolder={() => { void uploadFolder(); }}
+        />
+
+        <div
+          bind:this={remoteScrollEl}
+          role="presentation"
+          class="relative flex-1 min-h-0 overflow-y-auto select-none {loading && entries.length > 0 ? 'pointer-events-none opacity-70' : ''}"
+          onmousedown={remoteMarquee.onMouseDown}
+        >
           {#if loading && entries.length === 0 && !listError}
-            <div class="px-4 py-6 text-[14px] text-[var(--color-fg-muted)]">{i18n.t('common.loading')}</div>
-          {:else if entries.length === 0 && !listError}
-            <div class="px-4 py-6 text-[14px] text-[var(--color-fg-muted)] italic">{i18n.t('sftp.emptyDirectory')}</div>
+            <div class="px-4 py-6 text-[13px] text-[var(--color-fg-muted)]">{i18n.t('common.loading')}</div>
+          {:else if visibleEntries.length === 0 && !listError}
+            <div class="px-4 py-6 text-[13px] text-[var(--color-fg-muted)] italic">{i18n.t('sftp.emptyDirectory')}</div>
           {:else}
-            <table class="w-full text-[14px]">
-              <thead class="sticky top-0 bg-[var(--color-panel)] text-[12px] uppercase tracking-[0.12em] text-[var(--color-fg-muted)]">
+            <table class="remote-table w-full">
+              <thead class="sticky top-0 remote-table-head">
                 <tr>
-                  <th class="text-left px-3 py-1.5 font-normal">{i18n.t('sftp.name')}</th>
-                  <th class="text-right px-3 py-1.5 font-normal w-[100px]">{i18n.t('sftp.size')}</th>
-                  <th class="text-left px-3 py-1.5 font-normal w-[100px]">{i18n.t('sftp.mode')}</th>
-                  <th class="w-[96px]"></th>
+                  <th class="text-left" aria-sort={ariaSort('name')}>
+                    <button type="button" class="sort-btn" onclick={() => toggleSort('name')}>
+                      <span>{i18n.t('sftp.name')}</span>
+                      {#if sortState.key === 'name'}
+                        {#if sortState.dir === 'asc'}<ChevronUp size={12} />{:else}<ChevronDown size={12} />{/if}
+                      {/if}
+                    </button>
+                  </th>
+                  <th class="text-left col-modified w-[124px]" aria-sort={ariaSort('mtime')}>
+                    <button type="button" class="sort-btn" onclick={() => toggleSort('mtime')}>
+                      <span>{i18n.t('sftp.modified')}</span>
+                      {#if sortState.key === 'mtime'}
+                        {#if sortState.dir === 'asc'}<ChevronUp size={12} />{:else}<ChevronDown size={12} />{/if}
+                      {/if}
+                    </button>
+                  </th>
+                  <th class="text-left col-attrs w-[94px]" aria-sort={ariaSort('mode')}>
+                    <button type="button" class="sort-btn" onclick={() => toggleSort('mode')}>
+                      <span>{i18n.t('sftp.attributes')}</span>
+                      {#if sortState.key === 'mode'}
+                        {#if sortState.dir === 'asc'}<ChevronUp size={12} />{:else}<ChevronDown size={12} />{/if}
+                      {/if}
+                    </button>
+                  </th>
+                  <th class="text-left col-owner w-[112px]" aria-sort={ariaSort('owner')}>
+                    <button type="button" class="sort-btn" onclick={() => toggleSort('owner')}>
+                      <span>{i18n.t('sftp.owner')}</span>
+                      {#if sortState.key === 'owner'}
+                        {#if sortState.dir === 'asc'}<ChevronUp size={12} />{:else}<ChevronDown size={12} />{/if}
+                      {/if}
+                    </button>
+                  </th>
+                  <th class="text-right w-[82px]" aria-sort={ariaSort('size')}>
+                    <button type="button" class="sort-btn justify-end" onclick={() => toggleSort('size')}>
+                      <span>{i18n.t('sftp.size')}</span>
+                      {#if sortState.key === 'size'}
+                        {#if sortState.dir === 'asc'}<ChevronUp size={12} />{:else}<ChevronDown size={12} />{/if}
+                      {/if}
+                    </button>
+                  </th>
                 </tr>
               </thead>
               <tbody
@@ -1341,20 +2419,17 @@
                   void handleRemotePaneDrop(e);
                 }}
               >
-                {#each entries as e (e.name)}
+                {#each visibleEntries as e (e.name)}
                   <tr
-                    data-remote-row=""
-                    class="hover:bg-[var(--color-panel-2)] group {selectedRemoteNames.has(e.name) ? 'bg-[var(--color-accent-soft)] selected-row' : ''} {focusedRemoteName === e.name ? 'outline outline-1 outline-[var(--color-accent)] outline-offset-[-1px] selected-row' : ''}"
-                    class:focused={focusedRemoteName === e.name}
-                    draggable={!loading && (e.kind === 'File' || e.kind === 'Dir')}
+                    data-remote-row={e.name}
+                    class="remote-row group {selectedRemoteNames.has(e.name) ? 'selected-row' : ''} {focusedRemoteName === e.name ? 'focused' : ''}"
                     role="option"
                     aria-selected={selectedRemoteNames.has(e.name)}
-                    ondragstart={(ev) => onRemoteDragStart(ev, e)}
-                    oncontextmenu={(ev) => { void openRemoteMenu(e, ev); }}
+                    oncontextmenu={(ev) => { openRemoteMenu(e, ev); }}
                     onclick={(ev) => selectRemoteEntry(e, ev)}
                     ondblclick={() => { void enter(e); }}
                   >
-                    <td class="px-3 py-1 truncate">
+                    <td class="truncate">
                       {#if renamingName === e.name}
                         <form
                           class="flex items-center gap-1"
@@ -1365,13 +2440,16 @@
                         >
                           {#if e.kind === 'Dir'}
                             <Folder size={13} class="text-[var(--color-accent)] shrink-0" />
+                          {:else if e.kind === 'Symlink'}
+                            <Link2 size={13} class="text-[var(--color-info)] shrink-0" />
                           {:else}
                             <FileText size={13} class="text-[var(--color-fg-muted)] shrink-0" />
                           {/if}
                           <input
-                            class="input flex-1 min-w-0 py-0.5 text-[14px] font-mono"
+                            class="input flex-1 min-w-0 py-0.5 text-[13px] font-mono"
                             bind:value={renameDraft}
                             onkeydown={(ev) => {
+                              ev.stopPropagation();
                               if (ev.key === 'Escape') cancelInlineRename();
                             }}
                             onblur={() => { void commitInlineRename(e.name); }}
@@ -1380,71 +2458,40 @@
                       {:else}
                         <button
                           type="button"
-                          class="flex items-center gap-2 w-full text-left"
+                          data-sftp-drag-handle=""
+                          class="flex items-center gap-1.5 w-full text-left"
+                          draggable={!loading && (e.kind === 'File' || e.kind === 'Dir')}
+                          ondragstart={(ev) => onRemoteDragStart(ev, e)}
                           ondblclick={(ev) => { ev.stopPropagation(); void enter(e); }}
                           onclick={(ev) => { ev.stopPropagation(); selectRemoteEntry(e, ev); }}
                         >
                           {#if e.kind === 'Dir'}
-                            <Folder size={13} class="text-[var(--color-accent)]" />
+                            <Folder size={13} class="text-[var(--color-accent)] shrink-0" />
+                          {:else if e.kind === 'Symlink'}
+                            <Link2 size={13} class="text-[var(--color-info)] shrink-0" />
                           {:else}
-                            <FileText size={13} class="text-[var(--color-fg-muted)]" />
+                            <FileText size={13} class="text-[var(--color-fg-muted)] shrink-0" />
                           {/if}
                           <span class="truncate text-[var(--color-fg)]" title={e.name}>{e.name}</span>
                         </button>
                       {/if}
                     </td>
-                    <td class="px-3 py-1 text-right text-[var(--color-fg-muted)]">
+                    <td class="col-modified meta-cell">{formatFileDate(e.mtime)}</td>
+                    <td class="col-attrs meta-cell font-mono">{formatUnixMode(e.mode)}</td>
+                    <td class="col-owner meta-cell" title={formatOwner(e)}>{formatOwner(e)}</td>
+                    <td class="text-right meta-cell">
                       {e.kind === 'File' ? formatSize(e.size) : ''}
-                    </td>
-                    <td class="px-3 py-1 text-[var(--color-fg-muted)] font-mono text-[14px]">
-                      {(e.mode & 0o777).toString(8).padStart(3, '0')}
-                    </td>
-                    <td class="px-2 py-1 text-right whitespace-nowrap">
-                      {#if e.kind === 'File'}
-                        <button
-                          type="button"
-                          class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [.group.selected-row_&]:opacity-100 p-1 text-[var(--color-fg-muted)] hover:text-[var(--color-accent)]"
-                          onclick={(ev) => { ev.stopPropagation(); void openTextEditor(e); }}
-                          title={i18n.t('sftp.editFile')}
-                          aria-label={i18n.t('sftp.editFile')}
-                        >
-                          <FileText size={12} />
-                        </button>
-                      {/if}
-                      {#if e.kind === 'File' || e.kind === 'Dir'}
-                        <button
-                          type="button"
-                          class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [.group.selected-row_&]:opacity-100 p-1 text-[var(--color-fg-muted)] hover:text-[var(--color-accent)]"
-                          onclick={(ev) => { ev.stopPropagation(); downloadEntry(e); }}
-                          title={e.kind === 'Dir' ? i18n.t('common.downloadFolder') : i18n.t('common.download')}
-                          aria-label={e.kind === 'Dir' ? i18n.t('common.downloadFolder') : i18n.t('common.download')}
-                        >
-                          {#if e.kind === 'Dir'}<FolderDown size={12} />{:else}<Download size={12} />{/if}
-                        </button>
-                      {/if}
-                      <button
-                        type="button"
-                        class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [.group.selected-row_&]:opacity-100 p-1 text-[var(--color-fg-muted)] hover:text-[var(--color-accent)]"
-                        onclick={(ev) => { ev.stopPropagation(); startInlineRename(e); }}
-                        title={i18n.t('common.rename')}
-                        aria-label={i18n.t('common.rename')}
-                      >
-                        <Pencil size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [.group.selected-row_&]:opacity-100 p-1 text-[var(--color-fg-muted)] hover:text-[var(--color-danger)]"
-                        onclick={(ev) => { ev.stopPropagation(); void removeEntry(e); }}
-                        title={i18n.t('common.delete')}
-                        aria-label={i18n.t('common.delete')}
-                      >
-                        <Trash2 size={12} />
-                      </button>
                     </td>
                   </tr>
                 {/each}
               </tbody>
             </table>
+          {/if}
+          {#if remoteMarqueeBox}
+            <div
+              class="sftp-marquee-box"
+              style={`left:${remoteMarqueeBox.left}px;top:${remoteMarqueeBox.top}px;width:${remoteMarqueeBox.width}px;height:${remoteMarqueeBox.height}px;`}
+            ></div>
           {/if}
         </div>
       </div>
@@ -1462,25 +2509,35 @@
       </div>
     {/if}
 
-    <div class="border-t border-[var(--color-border-soft)] px-3 py-1.5 text-[14px] text-[var(--color-fg-muted)]
-                flex items-center gap-2 min-h-[28px]">
-      <span class="truncate min-w-0" title={lastDownloadPath ?? defaultDownloadDir ?? ''}>
-        {#if lastDownloadPath}
-          {i18n.t('sftp.downloadDir', { path: lastDownloadPath })}
-        {:else if defaultDownloadDir}
-          {i18n.t('sftp.defaultDownloadDir', { path: defaultDownloadDir })}
-        {:else}
-          {i18n.t('sftp.downloadDirUnset')}
+    <footer class="remote-status-bar">
+      {#if sudoMode}
+        <span class="root-pill">{i18n.t('sftp.rootBadge')}</span>
+      {/if}
+      {#if !embedded}
+        <span class="truncate min-w-0" title={lastDownloadPath ?? defaultDownloadDir ?? ''}>
+          {#if lastDownloadPath}
+            {i18n.t('sftp.downloadDir', { path: lastDownloadPath })}
+          {:else if defaultDownloadDir}
+            {i18n.t('sftp.defaultDownloadDir', { path: defaultDownloadDir })}
+          {:else}
+            {i18n.t('sftp.downloadDirUnset')}
+          {/if}
+        </span>
+        <button
+          type="button"
+          class="shrink-0 text-[var(--color-accent)] hover:underline"
+          onclick={() => { void chooseDownloadDir(); }}
+        >
+          {i18n.t('sftp.pickDownloadDir')}
+        </button>
+      {/if}
+      <span class="ml-auto shrink-0">
+        {i18n.t('sftp.selectedCount', { selected: selectedVisibleCount, total: visibleEntries.length })}
+        {#if filterQuery && visibleEntries.length !== entries.length}
+          {i18n.t('sftp.filteredSuffix', { visible: visibleEntries.length, total: entries.length })}
         {/if}
       </span>
-      <button
-        type="button"
-        class="ml-auto shrink-0 text-[var(--color-accent)] hover:underline"
-        onclick={() => { void chooseDownloadDir(); }}
-      >
-        {i18n.t('sftp.pickDownloadDir')}
-      </button>
-    </div>
+    </footer>
 
     {#if showLocalPane && sharedTasks.length > 0}
       <Splitter axis="y" value={transferPanelHeightPx} min={120} max={500} sign={-1} label={i18n.t('sftp.resizeTransferPanel')} onChange={h=>{transferPanelHeightPx=h;}} onEnd={()=>onTransferPanelHeightChange?.(transferPanelHeightPx)} />
@@ -1493,11 +2550,20 @@
         onSelectAll={selectAllTransfers}
         onInvertSelection={invertTransferSelection}
         onClearSelection={clearTransferSelection}
+        onSetSelection={(ids) => { selectedTransferIds = ids; }}
+        onPauseSelected={pauseSelectedTransfers}
+        onResumeSelected={resumeSelectedTransfers}
+        onCancelSelected={cancelSelectedTransfers}
+        onRetrySelected={retrySelectedTransfers}
         onRemoveSelected={removeSelectedTransfers}
         onCancelAll={() => { for (const task of sharedTasks) fileService.queue.cancel(task.id); }}
         onClearFinished={() => fileService.queue.clearFinished()}
         onClearAll={() => { for (const task of sharedTasks) fileService.queue.cancel(task.id); fileService.queue.clearFinished(); }}
         onToggleSelect={toggleTransferSelection}
+        onPause={id => fileService.queue.pause(id)}
+        onResume={id => fileService.queue.resume(id)}
+        onRetry={id => { if (!fileService.queue.retry(id)) onError(fileMessage('interrupted')); }}
+        onDelete={id => fileService.queue.remove([id])}
         onCancel={id => fileService.queue.cancel(id)}
         onOpenTransferCenter={onOpenTransferCenter}
       />
@@ -1506,65 +2572,13 @@
   </div>
 </div>
 
-{#if remoteMenuOpen && remoteMenuEntry}
-  {@const entry = remoteMenuEntry}
-  <div use:portal class="contents">
-    <div
-      role="presentation"
-      data-aerotab-menu-open=""
-      class="fixed inset-0 z-[58]"
-      onmousedown={closeRemoteMenu}
-      oncontextmenu={(e) => {
-        e.preventDefault();
-        closeRemoteMenu();
-      }}
-    ></div>
-    <div
-      bind:this={remoteMenuEl}
-      use:workspaceMenu={closeRemoteMenu}
-      data-aerotab-context-menu=""
-      role="menu"
-      tabindex="-1"
-      data-aerotab-menu-open=""
-      class="panel fixed z-[59] min-w-[200px] py-1 text-[12.5px]"
-      style="left: {remoteMenuX}px; top: {remoteMenuY}px;"
-      onmousedown={(e) => e.stopPropagation()}
-    >
-      {#if entry.kind === 'Dir'}
-        <button type="button" class="menu-item" onclick={runRemoteMenuAction((en) => { void enter(en); })}>
-          <Folder size={15} /> {i18n.t('sftp.contextOpen')}
-        </button>
-      {:else if entry.kind === 'File'}
-        <button type="button" class="menu-item" onclick={runRemoteMenuAction((en) => { void openTextEditor(en); })}>
-          <FileText size={15} /> {i18n.t('sftp.contextEdit')}
-        </button>
-      {/if}
-      {#if entry.kind === 'File' || entry.kind === 'Dir'}
-        <button type="button" class="menu-item" onclick={runRemoteMenuAction((en) => { downloadEntry(en); })}>
-          <Download size={15} /> {entry.kind === 'Dir' ? i18n.t('common.downloadFolder') : i18n.t('sftp.contextDownload')}
-        </button>
-      {/if}
-      <button type="button" class="menu-item" onclick={runRemoteMenuAction((en) => { startInlineRename(en); })}>
-        <Pencil size={15} /> {i18n.t('sftp.contextRename')}
-      </button>
-      {#if otherSftpSessions.length > 0}
-        <div class="my-1 border-t border-[var(--color-border-soft)]"></div>
-        <div class="px-3 py-1 text-[12px] uppercase tracking-wide text-[var(--color-fg-muted)]">
-          {i18n.t('sftp.sendToSessionTitle')}
-        </div>
-        {#each otherSftpSessions as dest (dest.registryId)}
-          <button type="button" class="menu-item" onclick={runRemoteMenuAction((en) => { void sendEntryToSession(en, dest); })}>
-            <ExternalLink size={15} /> {i18n.t('sftp.sendToSession', { label: dest.label })}
-          </button>
-        {/each}
-      {/if}
-      <div class="my-1 border-t border-[var(--color-border-soft)]"></div>
-      <button type="button" class="menu-item text-[var(--color-danger)]" onclick={runRemoteMenuAction((en) => { const selected = selectedRemoteEntries(); void removeEntries(selected.length > 1 && selected.some((item) => item.name === en.name) ? selected : [en]); })}>
-        <Trash2 size={15} /> {selectedRemoteNames.size > 1 ? i18n.t('sftp.contextDeleteSelected', { count: selectedRemoteNames.size }) : i18n.t('sftp.contextDelete')}
-      </button>
-    </div>
-  </div>
-{/if}
+<SftpContextMenu
+  open={remoteMenuOpen}
+  x={remoteMenuX}
+  y={remoteMenuY}
+  items={remoteContextItems}
+  onClose={closeRemoteMenu}
+/>
 
 {#if editOpen}
   <div class="fixed inset-0 z-[60] bg-black/50 grid place-items-center p-6" role="dialog" aria-modal="true" data-aerotab-modal="">
@@ -1598,29 +2612,34 @@
 {/if}
 
 <style>
-  .sftp-browser-surface { background: var(--color-bg-soft) !important; color: var(--color-fg); isolation: isolate; font-size: var(--text-compact, 14px); line-height: 1.5; container-type: inline-size; }
+  .sftp-browser-surface { background: var(--color-bg-soft) !important; color: var(--color-fg); isolation: isolate; font-size: var(--text-compact); line-height: 1.4; container-type: inline-size; }
   .sftp-browser-surface > header { background: var(--color-surface-raised); gap: 6px; }
-  .sftp-browser-surface > header button { min-height: 30px; font-size: var(--text-compact, 14px); }
+  .sftp-browser-surface > header button { min-height: 30px; font-size: var(--text-compact); }
   .sftp-list-error { min-width: 0; min-height: 0; max-height: 30%; flex-shrink: 0; align-items: flex-start; overflow-y: auto; overflow-wrap: anywhere; }
-  .sftp-path-toolbar { flex-wrap: wrap; gap: 4px; background: var(--color-bg-soft); }
-  .sftp-path-toolbar .toolbtn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 5px; }
-  .sftp-breadcrumbs { flex: 1 1 140px; overflow-x: auto; scrollbar-width: thin; padding: 6px 0; font-size: var(--text-compact, 14px); font-family: var(--font-mono); }
-  .sftp-breadcrumbs button { flex-shrink: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sftp-breadcrumbs button:last-child { color: var(--color-fg); font-weight: 500; }
-  .sftp-browser-surface .shell-section-title { display: flex; align-items: center; min-height: 36px; font-weight: 600; font-size: var(--text-compact, 14px); letter-spacing: 0; background: var(--color-surface-raised); }
-  .sftp-browser-surface table { table-layout: fixed; }
-  .sftp-browser-surface th { font-size: var(--text-meta, 12px); font-weight: 500; letter-spacing: 0; }
-  .sftp-browser-surface td { padding-top: 8px; padding-bottom: 8px; }
-  .sftp-browser-surface td:first-child { font-size: var(--text-ui, 16px); }
-  .sftp-browser-surface td:nth-child(2), .sftp-browser-surface td:nth-child(3) { font-size: var(--text-meta, 12px); font-variant-numeric: tabular-nums; }
-  .sftp-browser-surface td:first-child button { min-width: 0; max-width: 100%; }
-  .sftp-browser-surface button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
-  .sftp-browser-surface button.toolbtn:hover { background: var(--color-panel-2); }
-  @container (max-width: 580px) {
-    .sftp-breadcrumbs { order: 3; flex-basis: 100%; margin: 0; border-top: 1px solid var(--color-border-soft); }
-    .sftp-browser-surface th:nth-child(3), .sftp-browser-surface td:nth-child(3) { display: none; }
-    .sftp-browser-surface th:nth-child(2) { width: 76px; }
-    .sftp-browser-surface th:last-child { width: 88px; }
-    .sftp-browser-surface td { padding-left: 6px; padding-right: 6px; }
+  .sftp-browser-surface .shell-section-title { display: flex; align-items: center; min-height: 32px; font-weight: 600; font-size: var(--text-meta); letter-spacing: 0; background: var(--color-surface-raised); }
+  .remote-table { table-layout: fixed; border-collapse: collapse; }
+  .remote-table-head { z-index: 2; background: var(--color-surface-raised); border-bottom: 1px solid var(--color-border-soft); }
+  .remote-table th { padding: 0; font-size: var(--text-meta); font-weight: 500; color: var(--color-fg-muted); }
+  .sort-btn { width: 100%; display: flex; align-items: center; gap: 4px; padding: 5px 8px; background: transparent; border: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+  .sort-btn:hover { color: var(--color-fg); background: var(--color-surface-hover); }
+  .remote-table td { padding: 5px 8px; font-size: var(--text-compact); border-bottom: 1px solid color-mix(in oklab, var(--color-border-soft) 45%, transparent); }
+  .remote-table td:first-child button { min-width: 0; max-width: 100%; }
+  .meta-cell { font-size: var(--text-meta); color: var(--color-fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .remote-row { cursor: default; }
+  .remote-row:hover { background: var(--color-surface-hover); }
+  .remote-row.selected-row { background: color-mix(in srgb, var(--color-accent) 20%, var(--color-panel-2)); }
+  .remote-row.focused { box-shadow: inset 2px 0 0 var(--color-accent); }
+  .sftp-marquee-box { position: absolute; z-index: 5; pointer-events: none; border: 1px solid var(--color-accent); background: color-mix(in oklab, var(--color-accent) 18%, transparent); border-radius: 2px; }
+  .remote-status-bar { display: flex; align-items: center; gap: 8px; min-height: 24px; padding: 2px 10px; border-top: 1px solid var(--color-border-soft); background: var(--color-panel); color: var(--color-fg-muted); font-size: var(--text-meta); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+  .root-pill { padding: 0 6px; border-radius: var(--radius-xs); background: var(--color-danger-soft); color: var(--color-danger); font-weight: 600; font-size: 11px; text-transform: uppercase; }
+  .sftp-browser-surface button:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: -2px; }
+  @container (max-width: 760px) {
+    .col-owner { display: none; }
+  }
+  @container (max-width: 620px) {
+    .col-attrs { display: none; }
+  }
+  @container (max-width: 480px) {
+    .col-modified { display: none; }
   }
 </style>

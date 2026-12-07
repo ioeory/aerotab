@@ -287,7 +287,7 @@
               min={panel.side === 'left' || panel.side === 'right' ? PANEL_MIN_WIDTH : PANEL_MIN_HEIGHT}
               max={Math.max(
                 panel.side === 'left' || panel.side === 'right' ? PANEL_MIN_WIDTH : PANEL_MIN_HEIGHT,
-                panel.side === 'left' || panel.side === 'right' ? view.width * 0.42 : view.height * 0.42,
+                panel.side === 'left' || panel.side === 'right' ? view.width * 0.6 : view.height * 0.6,
               )}
               sign={panel.side === 'left' || panel.side === 'top' ? 1 : -1}
               label={i18n.t('workbench.resize')}

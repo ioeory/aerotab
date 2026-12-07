@@ -32,6 +32,7 @@ export interface LocalDragPayload {
   name: string;
   kind: LocalEntry['kind'];
   size: number;
+  items?: { path: string; name: string; kind: LocalEntry['kind']; size: number }[];
 }
 
 export interface RemoteDragPayload {
@@ -40,9 +41,11 @@ export interface RemoteDragPayload {
   kind: 'File' | 'Dir';
   size: number;
   sourceSessionId?: string;
+  sourceProfileId?: string;
   sourceRegistryId?: string;
   sourceLabel?: string;
   sourceProfile?: SshProfileSpec;
+  items?: { path: string; name: string; kind: 'File' | 'Dir'; size: number }[];
 }
 
 export function joinLocalPath(base: string, name: string): string {
@@ -109,4 +112,20 @@ export function parseRemoteDrag(data: string): RemoteDragPayload | null {
   } catch {
     return null;
   }
+}
+
+export function normalizeLocalDragItems(
+  payload: LocalDragPayload | null,
+): { path: string; name: string; kind: LocalEntry['kind']; size: number }[] {
+  if (!payload) return [];
+  if (Array.isArray(payload.items) && payload.items.length > 0) return payload.items;
+  return [{ path: payload.path, name: payload.name, kind: payload.kind, size: payload.size }];
+}
+
+export function normalizeRemoteDragItems(
+  payload: RemoteDragPayload | null,
+): { path: string; name: string; kind: 'File' | 'Dir'; size: number }[] {
+  if (!payload) return [];
+  if (Array.isArray(payload.items) && payload.items.length > 0) return payload.items;
+  return [{ path: payload.path, name: payload.name, kind: payload.kind, size: payload.size }];
 }

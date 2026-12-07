@@ -99,8 +99,8 @@
   </div>{/if}
 </section>
 <style>
-  .workspace { display:flex; flex-direction:column; height:100%; min-height:0; position:relative; color:var(--color-fg); }
-  .layout { display:flex; flex:1; min-height:0; } aside { flex-shrink:0; min-height:0; display:flex; border-right:1px solid var(--color-border); } main { flex:1; min-width:0; min-height:0; }
+  .workspace { display:flex; flex-direction:column; flex:1; width:100%; min-width:0; height:100%; min-height:0; position:relative; color:var(--color-fg); }
+  .layout { display:flex; flex:1; width:100%; min-width:0; min-height:0; } aside { flex-shrink:0; min-height:0; display:flex; border-right:1px solid var(--color-border); } main { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
   .list { display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; }
   .toolbar { display:flex; align-items:center; gap:2px; padding:6px 8px; border-bottom:1px solid var(--color-border-soft); flex-shrink:0; }
   .search { display:flex; align-items:center; gap:6px; flex:1; min-width:0; margin-right:4px; padding:0 8px; height:28px; border:1px solid var(--color-border); border-radius:6px; background:var(--color-bg-soft); color:var(--color-fg-subtle); }

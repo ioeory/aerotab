@@ -124,7 +124,7 @@
         class:active={page === 'files'}
         aria-current={page === 'files' ? 'page' : undefined}
         aria-label={i18n.t('shell.files')}
-        title={i18n.t('shell.files')}
+        title={`${i18n.t('shell.files')} (Ctrl+2)`}
         onclick={() => handleNavigate('files')}
       >
         <FolderOpen size={16} strokeWidth={1.85} aria-hidden="true" />

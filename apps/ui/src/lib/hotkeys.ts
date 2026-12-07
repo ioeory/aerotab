@@ -37,6 +37,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'next-pane',   label: 'Focus next pane',       category: 'Panes',    defaultBindings: ['Alt+]'] },
   { id: 'prev-pane',   label: 'Focus previous pane',   category: 'Panes',    defaultBindings: ['Alt+['] },
   { id: 'palette',     label: 'Command palette',       category: 'App',      defaultBindings: ['Ctrl+Shift+P'] },
+  { id: 'open-files',  label: 'Open file browser',     category: 'App',      defaultBindings: ['Ctrl+2'] },
   { id: 'settings',    label: 'Open settings',         category: 'App',      defaultBindings: ['Ctrl+,'] },
   { id: 'toggle-sidebar', label: 'Toggle sidebar',      category: 'App',      defaultBindings: ['Ctrl+Alt+S'] },
   { id: 'search',      label: 'Search in pane',        category: 'Terminal', defaultBindings: ['Ctrl+F'] },

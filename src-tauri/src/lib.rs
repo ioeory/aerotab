@@ -17,6 +17,7 @@ pub mod desktop_session;
 pub mod error;
 pub mod import;
 pub mod ipc;
+pub mod local_fs_ops;
 pub mod mcp;
 pub mod mcp_client;
 pub mod migrate;

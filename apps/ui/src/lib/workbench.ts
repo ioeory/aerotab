@@ -19,7 +19,7 @@ export function clampRect(rect: Rect, view: Viewport): Rect {
   const height = Math.min(Math.max(PANEL_MIN_HEIGHT, finite(rect.height, 280)), Math.max(0, view.height));
   return { x: Math.max(0, Math.min(finite(rect.x, 32), view.width - width)), y: Math.max(0, Math.min(finite(rect.y, 32), view.height - height)), width, height };
 }
-export function defaultLayout(ids: string[]): WorkbenchLayout { return { version: 1, panels: ids.map(id => ({ id, side: 'right', size: 320, rect: { x: 40, y: 40, width: 420, height: 360 } })) }; }
+export function defaultLayout(ids: string[]): WorkbenchLayout { return { version: 1, panels: ids.map(id => ({ id, side: 'right', size: id === 'ai-chat' ? 460 : 320, rect: { x: 40, y: 40, width: id === 'ai-chat' ? 520 : 420, height: 360 } })) }; }
 export function restoreLayout(raw: unknown, ids: string[]): WorkbenchLayout {
   const fallback = defaultLayout(ids); if (!raw || typeof raw !== 'object' || (raw as WorkbenchLayout).version !== 1 || !Array.isArray((raw as WorkbenchLayout).panels)) return fallback;
   const seen = new Set<string>(); const panels: PanelPlacement[] = [];
@@ -62,7 +62,7 @@ export function measureLayout(layout: WorkbenchLayout, view: Viewport, visible: 
     const vertical=side==='left'||side==='right'; const extent=vertical?main.width:main.height;
     const crossMinimum=vertical?PANEL_MIN_WIDTH:PANEL_MIN_HEIGHT;
     const reserve=vertical?PANEL_MIN_WIDTH*(1+(side==='left'&&sideCount('right')?1:0)):PANEL_MIN_HEIGHT*(Math.max(1,sideCount('left'),sideCount('right'))+(side==='top'&&sideCount('bottom')?1:0));
-    const size=Math.max(crossMinimum,Math.min(Math.max(crossMinimum,...group.map(p=>p.size)),Math.max(crossMinimum,extent-reserve),extent*.42));
+    const size=Math.max(crossMinimum,Math.min(Math.max(crossMinimum,...group.map(p=>p.size)),Math.max(crossMinimum,extent-reserve),extent*.60));
     const total=group.reduce((sum,p)=>sum+(p.span??1),0);let offset=0;
     const axis=vertical?main.height:main.width;const minimum=vertical?PANEL_MIN_HEIGHT:PANEL_MIN_WIDTH;const remainder=Math.max(0,axis-minimum*group.length);
     group.forEach(p=>{const shares=group.map(p=>(p.span??1)/total);const constrained=shares.some(share=>share*axis<minimum);

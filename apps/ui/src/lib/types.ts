@@ -121,6 +121,7 @@ export interface LocalEntry {
   name: string;
   kind: LocalEntryKind;
   size: number;
+  mtime?: number | null;
 }
 
 export interface SftpEntry {
@@ -129,6 +130,9 @@ export interface SftpEntry {
   size: number;
   mode: number;
   mtime: number | null;
+  uid?: number | null;
+  gid?: number | null;
+  owner?: string | null;
 }
 
 export interface RemoteDesktopSpec {

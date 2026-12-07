@@ -9,6 +9,7 @@
   import { profileChoices } from '../../HostChoiceList.svelte';
   import { i18n } from '../../../lib/i18n.svelte';
   import { settingsCoord } from '../../../lib/settingsStore.svelte';
+  import { sftpSettings, type LocalDoubleClickAction, type RemoteDoubleClickAction } from '../../../lib/sftpSettings.svelte';
   import { appConfirm } from '../../../lib/confirm.svelte';
   import { getSessionInfo, type DesktopSessionInfo } from '../../../lib/sessionInfo';
   import { notifyResource, subscribeResource } from '../../../lib/resourceEvents';
@@ -36,6 +37,12 @@
   let reconnectDelay = $state(3);
   let hostStatsEnabled = $state(true);
   let hostStatsIntervalSec = $state(30);
+  let sftpLocalDoubleClick = $state<LocalDoubleClickAction>('transfer');
+  let sftpRemoteDoubleClick = $state<RemoteDoubleClickAction>('transfer');
+  let sftpPreferredEditor = $state('auto');
+  let sftpCustomEditor = $state('');
+  let sftpExternalAutoSync = $state(true);
+  let sftpRawBase = $state<Record<string, unknown>>({});
   let knownHosts = $state<KnownHostEntry[]>([]);
   let knownHostsBusy = $state(false);
   let knownHostsStatus = $state('');
@@ -166,6 +173,20 @@
         if (typeof v.hostStatsEnabled === 'boolean') hostStatsEnabled = v.hostStatsEnabled;
         if (typeof v.hostStatsIntervalSec === 'number') hostStatsIntervalSec = v.hostStatsIntervalSec;
       }
+      await sftpSettings.ensureLoaded(rpc);
+      const sftpRes = await rpc.call<{ value: unknown }>('settings.get', { key: 'sftp' });
+      sftpRawBase = sftpRes?.value && typeof sftpRes.value === 'object' ? (sftpRes.value as Record<string, unknown>) : {};
+      sftpLocalDoubleClick = sftpSettings.interaction.localDoubleClick;
+      sftpRemoteDoubleClick = sftpSettings.interaction.remoteDoubleClick;
+      sftpExternalAutoSync = sftpSettings.interaction.externalEditAutoSync;
+      const pref = sftpSettings.interaction.preferredEditor;
+      if (pref === 'auto' || sftpSettings.detectedEditors.some((ed) => ed.id === pref)) {
+        sftpPreferredEditor = pref;
+        sftpCustomEditor = '';
+      } else {
+        sftpPreferredEditor = 'custom';
+        sftpCustomEditor = pref;
+      }
       loaded = true;
     } catch (e) { loadError = (e as Error).message ?? String(e); onError(`ssh load: ${loadError}`); }
     finally { loading = false; }
@@ -183,6 +204,21 @@
         hostStatsEnabled, hostStatsIntervalSec,
       },
     });
+    const preferredEditor =
+      sftpPreferredEditor === 'custom'
+        ? (sftpCustomEditor.trim() || 'auto')
+        : sftpPreferredEditor;
+    await rpc.call('settings.set', {
+      key: 'sftp',
+      value: {
+        ...sftpRawBase,
+        localDoubleClick: sftpLocalDoubleClick,
+        remoteDoubleClick: sftpRemoteDoubleClick,
+        preferredEditor,
+        externalEditAutoSync: sftpExternalAutoSync,
+      },
+    });
+    await sftpSettings.reload(rpc);
   }
 
   async function loadKnownHosts() {
@@ -375,6 +411,52 @@
   <label class="row">
     <span class="row-label">{i18n.t('ssh.warnClose')}</span>
     <input type="checkbox" bind:checked={warnOnClose} onchange={markDirty} />
+  </label>
+
+  <div class="section-h">{i18n.t('sftp.sftpSettingsTitle')}</div>
+  <label class="row">
+    <span class="row-label">{i18n.t('sftp.localDoubleClickLabel')}</span>
+    <select bind:value={sftpLocalDoubleClick} onchange={markDirty}>
+      <option value="transfer">{i18n.t('sftp.doubleClickTransfer')}</option>
+      <option value="openDefault">{i18n.t('sftp.doubleClickOpenDefault')}</option>
+      <option value="openEditor">{i18n.t('sftp.doubleClickOpenEditor')}</option>
+      <option value="none">{i18n.t('sftp.doubleClickNone')}</option>
+    </select>
+  </label>
+  <label class="row">
+    <span class="row-label">{i18n.t('sftp.remoteDoubleClickLabel')}</span>
+    <select bind:value={sftpRemoteDoubleClick} onchange={markDirty}>
+      <option value="transfer">{i18n.t('sftp.doubleClickTransfer')}</option>
+      <option value="openDefault">{i18n.t('sftp.doubleClickOpenDefault')}</option>
+      <option value="openEditor">{i18n.t('sftp.doubleClickOpenEditor')}</option>
+      <option value="builtinEdit">{i18n.t('sftp.doubleClickBuiltinEdit')}</option>
+      <option value="none">{i18n.t('sftp.doubleClickNone')}</option>
+    </select>
+  </label>
+  <label class="row">
+    <span class="row-label">{i18n.t('sftp.preferredEditorLabel')}</span>
+    <select bind:value={sftpPreferredEditor} onchange={markDirty}>
+      <option value="auto">{i18n.t('sftp.editorAuto')}</option>
+      {#each sftpSettings.detectedEditors as ed (ed.id)}
+        <option value={ed.id}>{ed.name}</option>
+      {/each}
+      <option value="custom">{i18n.t('sftp.editorCustom')}</option>
+    </select>
+  </label>
+  {#if sftpPreferredEditor === 'custom'}
+    <label class="row">
+      <span class="row-label">{i18n.t('sftp.editorCustom')}</span>
+      <input
+        type="text"
+        bind:value={sftpCustomEditor}
+        oninput={markDirty}
+        placeholder={i18n.t('sftp.customEditorPlaceholder')}
+      />
+    </label>
+  {/if}
+  <label class="row">
+    <span class="row-label">{i18n.t('sftp.externalEditAutoSyncLabel')}</span>
+    <input type="checkbox" bind:checked={sftpExternalAutoSync} onchange={markDirty} />
   </label>
 
   <div class="section-h">{i18n.t('ssh.tunnels')}</div>

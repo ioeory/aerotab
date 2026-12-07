@@ -184,10 +184,13 @@ fn parse_path_helper_path(output: &str) -> Option<String> {
 pub fn prepare_process_environment() {}
 
 impl PtyChannel {
-    pub fn spawn_default_shell(size: PtySize) -> Result<Self, PtyError> {
+    pub fn build_default_shell_command() -> CommandBuilder {
         let program = default_shell();
-        let cmd = build_shell_command(&program, &[]);
-        Self::spawn(cmd, size)
+        build_shell_command(&program, &[])
+    }
+
+    pub fn spawn_default_shell(size: PtySize) -> Result<Self, PtyError> {
+        Self::spawn(Self::build_default_shell_command(), size)
     }
 
     pub fn spawn(cmd: CommandBuilder, size: PtySize) -> Result<Self, PtyError> {

@@ -203,6 +203,12 @@ pub struct AppState {
     pub sftp_profiles: Mutex<HashMap<Uuid, SshProfile>>,
     /// Cancel flags for in-flight backend relay transfers (`transfer_id` → flag).
     pub relay_cancel: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// Cancel tokens for in-flight streaming SFTP transfers (`transfer_id` → token).
+    pub sftp_transfer_cancel: Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
+    /// Cancel tokens for active external-edit file watchers keyed by `session_id:edit_id`.
+    pub sftp_edit_watchers: Mutex<HashMap<Uuid, Vec<tokio_util::sync::CancellationToken>>>,
+    /// Optional SSH terminal session owning an SFTP connection opened via `sftp.openForSession`.
+    pub sftp_shell_sessions: Mutex<HashMap<Uuid, SessionId>>,
     /// SSH port-forwarding tunnels (`-L` / `-R` / `-D`).
     pub tunnels: TunnelManager,
     /// Persistent settings store. Configured via `settings.configure`.

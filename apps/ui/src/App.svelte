@@ -22,6 +22,7 @@
   import ForwardingWorkspace from './components/ForwardingWorkspace.svelte';
   import ResourcesWorkspace from './components/ResourcesWorkspace.svelte';
   import FilesWorkspace from './components/FilesWorkspace.svelte';
+  import type { SftpTerminalRequest } from './components/FileWorkspaceSide.svelte';
   import TabBar from './components/TabBar.svelte';
   import PaneGrid from './components/PaneGrid.svelte';
   import AppConfirmDialog from './components/AppConfirmDialog.svelte';
@@ -46,7 +47,8 @@
   import { i18n } from './lib/i18n.svelte';
   import { categoryForStatus, diagnostics, exportDiagnosticPack, instrumentRpcClient, sanitizeMessage } from './lib/diagnostics.svelte';
   import type { HostStats, SessionMeta, SshProfileSpec, StoredProfile } from './lib/types';
-  import { hotkeys, hotkeyLabel, isAiCopyShortcut, shouldDeferToTextInput } from './lib/hotkeys';
+  import { hotkeys, hotkeyLabel, isAiCopyShortcut, isEditableTarget, shouldDeferToTextInput } from './lib/hotkeys';
+  import { quotePosixPath } from './lib/sftpFormatting';
   import { dispatchFitAllPanes, dispatchFocusPane } from './lib/focusPane';
   import { isOverlayBlockingInput, shouldAutoFocusTerminal } from './lib/modalFocus';
   import { focusTrace, focusWebviewDesktop } from './lib/desktopFocus';
@@ -110,6 +112,7 @@
     DEFAULT_DESKTOP_CAPABILITIES,
     DEFAULT_WEB_CAPABILITIES,
     fetchWebAuthStatus,
+    getWebCapabilities,
     isDesktopRuntime,
     logoutWeb,
     setWebCapabilities,
@@ -1167,7 +1170,11 @@
     return bits.join(' · ') || i18n.t('app.footer.hostStatsUnavailable');
   }
 
-  async function openLocal(): Promise<string | null> {
+  async function openLocal(cwd?: string): Promise<string | null> {
+    if (!isDesktopRuntime() && !getWebCapabilities().localShell) {
+      onError(i18n.t('sftp.openTerminalUnsupported'));
+      return null;
+    }
     try {
       // Honour the "default shell" chosen on the Shell settings page if set.
       let extra: Record<string, unknown> = {};
@@ -1181,6 +1188,9 @@
           if (hit) extra = { title: hit.label, shell: hit.command, shell_args: hit.args };
         }
       } catch { /* fall back to backend default */ }
+      if (cwd && cwd !== '__drives__') {
+        extra.cwd = cwd;
+      }
       const meta = await rpc.call<{ id: string; kind: string; title: string }>(
         'session.openLocal', extra,
       );
@@ -1190,6 +1200,7 @@
         session.shellArgs = Array.isArray(extra.shell_args) ? extra.shell_args as string[] : [];
       }
       tabs.add(session);
+      workspacePage = 'sessions';
       recordRestore(meta.id, { kind: 'local' });
       requestAnimationFrame(() => focusActivePane());
       return meta.id;
@@ -1610,20 +1621,76 @@
     return `${ssh.user}@${ssh.host}${port}`;
   }
 
-  function profileConnectionDeps() {
+  function profileConnectionDeps(onConnectedExtra?: (session: SessionMeta) => void) {
     return {
       rpc, tabs, uuid: uuidv4,
       onStart: () => { pickerOpen = false; workspacePage = 'sessions'; },
       onError,
       onConnected: (session: SessionMeta) => {
         recordRestore(session.id, { kind: 'ssh-profile', id: session.profileId! });
+        onConnectedExtra?.(session);
         requestAnimationFrame(() => focusActivePane());
       },
     };
   }
 
-  async function connectProfile(p: StoredProfile, target?: ProfileSplitTarget): Promise<boolean> {
-    return openProfileConnection(p, target, profileConnectionDeps());
+  async function connectProfile(
+    p: StoredProfile,
+    target?: ProfileSplitTarget,
+    onConnectedExtra?: (session: SessionMeta) => void,
+  ): Promise<boolean> {
+    return openProfileConnection(p, target, profileConnectionDeps(onConnectedExtra));
+  }
+
+  async function openTerminalFromSftp(req: SftpTerminalRequest) {
+    if (req.kind === 'local') {
+      await openLocal(req.cwd);
+      return;
+    }
+    if (req.sudo) {
+      setStatus(i18n.t('sftp.openTerminalRootNotice'));
+    }
+    const sendInitialCd = (session: SessionMeta) => {
+      const quoted = quotePosixPath(req.cwd);
+      if (!quoted || req.cwd === '.' || req.cwd === '~') return;
+      // shortcut: 350ms settle delay before cd; SSH shells have no uniform prompt-ready event.
+      setTimeout(() => {
+        const owner = tabs.tabOf(session.id);
+        const live = owner?.panes.find((p) => p.id === session.id);
+        if (!live || live.kind !== 'Ssh' || live.connection?.status === 'failed') return;
+        const cmd = `cd -- ${quoted}\n`;
+        void rpc.call('session.write', {
+          id: session.id,
+          data: b64encode(new TextEncoder().encode(cmd)),
+        }).catch(() => { /* ignore if session closed */ });
+      }, 350);
+    };
+
+    if (req.profileId) {
+      const profile = savedProfiles.find((p) => p.id === req.profileId);
+      if (profile) {
+        await connectProfile(profile, undefined, sendInitialCd);
+        return;
+      }
+    }
+    if (req.source) {
+      try {
+        const meta = await rpc.call<{ id: string; kind: string; title: string }>(
+          'session.openSsh',
+          { title: req.source.name, profile: req.source.ssh },
+        );
+        const session: SessionMeta = { id: meta.id, kind: meta.kind, title: meta.title, sshProfile: req.source.ssh };
+        tabs.add(session);
+        workspacePage = 'sessions';
+        recordRestore(meta.id, { kind: 'ssh', title: req.source.name, profile: req.source.ssh as unknown as Record<string, unknown> });
+        sendInitialCd(session);
+        requestAnimationFrame(() => focusActivePane());
+      } catch (e) {
+        onError(`ssh ${(e as Error).message}`);
+      }
+      return;
+    }
+    onError(i18n.t('sftp.openTerminalUnsupported'));
   }
 
   function retryProfilePane(pane: SessionMeta) {
@@ -2017,6 +2084,7 @@
     hotkeys.registerHandler('next-pane',   () => cyclePane(1));
     hotkeys.registerHandler('prev-pane',   () => cyclePane(-1));
     hotkeys.registerHandler('palette',     () => { paletteOpen = true; });
+    hotkeys.registerHandler('open-files',  () => { workspacePage = 'files'; });
     hotkeys.registerHandler('settings',    () => openSettings());
     hotkeys.registerHandler('toggle-sidebar', () => { void setSidebarVisible(!sidebarVisible); });
     hotkeys.registerHandler('search',      () => {
@@ -2045,7 +2113,10 @@
     });
     // Only consume Enter/R when the active pane has ended — otherwise sidebar
     // "Enter to connect" and typing in SFTP never receive the key.
-    const sessionEndedActive = () => sessionEndedGate.activeExited;
+    const sessionEndedActive = () =>
+      workspacePage === 'sessions'
+      && sessionEndedGate.activeExited
+      && !document.activeElement?.closest('[data-aerotab-sftp-pane]');
     hotkeys.registerGuard('session-ended-close', sessionEndedActive);
     hotkeys.registerGuard('session-ended-reconnect', sessionEndedActive);
 
@@ -2083,30 +2154,48 @@
       }
     })();
 
+    const isSftpPaneLocalShortcut = (e: KeyboardEvent): boolean => {
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && ['t', 'f', 'l', 'd', 'a'].includes(k)) return true;
+      if ((e.ctrlKey || e.metaKey) && e.altKey && k === 'c') return true;
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && k === 'c') return true;
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return true;
+      if (!e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (['F2', 'F5', 'Delete', 'Enter'].includes(e.key)) return true;
+        if (e.shiftKey && k === 'r') return true;
+      }
+      return false;
+    };
+
     kbdHandler = (e: KeyboardEvent) => {
       if (mobileNavOpen && e.key === 'Escape') {
         mobileNavOpen = false;
         e.preventDefault();
         return;
       }
-      if (isOverlayBlockingInput()) return;
-      // Native HWND/GTK/NSView focus does not emit DOM focusin. Do not let
-      // the previously focused sidebar keep profile-action guards enabled.
-      if (e.target instanceof Element && e.target.closest('[data-native-session]')) sidebarFocus.clearFocused();
       const terminalFocused = (() => {
         const el = e.target instanceof Element ? e.target : document.activeElement;
         if (!(el instanceof Element)) return false;
         return !!el.closest('.xterm, .terminal-host, [data-aerotab-terminal]');
       })();
-      // Block WebView reload, but let Ctrl+R / F5 reach the shell when terminal focused.
+      const inSftpPane = (() => {
+        const el = e.target instanceof Element ? e.target : document.activeElement;
+        return el instanceof Element && !!el.closest('[data-aerotab-sftp-pane]');
+      })();
+      // Block WebView reload (including inside modals/overlays), while letting terminal Ctrl+R/F5 and non-input SFTP F5 pass through.
       if (!terminalFocused && (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'r' || e.key === 'R')))) {
         e.preventDefault();
-        return;
+        if (!(inSftpPane && e.key === 'F5' && !isEditableTarget(e.target))) return;
       }
+      if (isOverlayBlockingInput()) return;
+      // Native HWND/GTK/NSView focus does not emit DOM focusin. Do not let
+      // the previously focused sidebar keep profile-action guards enabled.
+      if (e.target instanceof Element && e.target.closest('[data-native-session]')) sidebarFocus.clearFocused();
       if (
         isAiCopyShortcut(e)
         || shouldDeferToTextInput(e, { allowTerminalHelper: sessionEndedGate.activeExited })
       ) return;
+      if (inSftpPane && isSftpPaneLocalShortcut(e)) return;
       // Let focused buttons inside the ended-session chip handle their own Enter activation.
       if (
         sessionEndedGate.activeExited
@@ -2315,7 +2404,7 @@
     </div>
   </div>
   <section class="resource-host" class:workspace-hidden={workspacePage !== 'files'}>
-    <FilesWorkspace {rpc} profiles={savedProfiles} {onError} bind:this={filesWorkspace} />
+    <FilesWorkspace {rpc} profiles={savedProfiles} onOpenInTerminal={openTerminalFromSftp} {onError} bind:this={filesWorkspace} />
   </section>
   {#if workspacePage !== 'hosts' && workspacePage !== 'sessions' && workspacePage !== 'files'}
     <section class="resource-host">
@@ -2479,6 +2568,7 @@
                     onClose={() => closeSftpDock(dockTab.id)}
                     onCollapse={() => { sftpDockCollapsed = { ...sftpDockCollapsed, [dockTab.id]: true }; }}
                     onPopOut={(sudo) => openSftpWindow({ ...dockTarget, sudo })}
+                    onOpenInTerminal={openTerminalFromSftp}
                     {onError}
                   />
                   {/key}
@@ -2682,6 +2772,10 @@
     registryId={`win-${win.id}`}
     source={win.target}
     mode="modal"
+    onOpenInTerminal={(req) => {
+      closeSftpWindow(win.id);
+      void openTerminalFromSftp(req);
+    }}
     onClose={() => closeSftpWindow(win.id)}
     {onError}
   />

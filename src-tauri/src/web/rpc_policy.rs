@@ -79,6 +79,17 @@ pub fn is_rpc_allowed(method: &str, caps: &WebCapabilities) -> bool {
         | "sftp.removeDir"
         | "sftp.rename"
         | "sftp.realpath"
+        | "sftp.chmod"
+        | "sftp.chmodBatch"
+        | "sftp.chown"
+        | "sftp.chgrp"
+        | "sftp.compress"
+        | "sftp.extract"
+        | "sftp.copyPaths"
+        | "sftp.symlink"
+        | "sftp.createFile"
+        | "sftp.relayFile"
+        | "sftp.cancelTransfer"
         | "sftp.relayTransfer"
         | "sftp.cancelRelayTransfer" => true,
         // Direct transfers access the server host filesystem; gate behind local_shell.
@@ -134,6 +145,7 @@ pub fn is_rpc_allowed(method: &str, caps: &WebCapabilities) -> bool {
         | "scripts.tasks"
         | "scripts.status"
         | "scripts.cancel"
+        | "scripts.cancelBatch"
         | "settings.all"
         | "settings.configure"
         | "settings.dumpYaml"
@@ -243,6 +255,9 @@ mod tests {
         assert!(!is_rpc_allowed("mcp.getToken", &caps));
         assert!(!is_rpc_allowed("plugin.load", &caps));
         assert!(!is_rpc_allowed("sftp.directTransfer", &caps));
+        assert!(!is_rpc_allowed("sftp.downloadFile", &caps));
+        assert!(!is_rpc_allowed("sftp.uploadFile", &caps));
+        assert!(!is_rpc_allowed("sftp.openRemoteEdit", &caps));
         assert!(!is_rpc_allowed("profile.importDetect", &caps));
         assert!(!is_rpc_allowed("unknown.method", &caps));
     }
@@ -254,6 +269,17 @@ mod tests {
         assert!(is_rpc_allowed("ai.config.get", &default_caps));
         assert!(is_rpc_allowed("ai.key.set", &default_caps));
         assert!(is_rpc_allowed("ai.mcp.list", &default_caps));
+        assert!(is_rpc_allowed("sftp.chmod", &default_caps));
+        assert!(is_rpc_allowed("sftp.chmodBatch", &default_caps));
+        assert!(is_rpc_allowed("sftp.chown", &default_caps));
+        assert!(is_rpc_allowed("sftp.chgrp", &default_caps));
+        assert!(is_rpc_allowed("sftp.compress", &default_caps));
+        assert!(is_rpc_allowed("sftp.extract", &default_caps));
+        assert!(is_rpc_allowed("sftp.copyPaths", &default_caps));
+        assert!(is_rpc_allowed("sftp.symlink", &default_caps));
+        assert!(is_rpc_allowed("sftp.createFile", &default_caps));
+        assert!(is_rpc_allowed("sftp.relayFile", &default_caps));
+        assert!(is_rpc_allowed("sftp.cancelTransfer", &default_caps));
 
         let caps = WebCapabilities {
             local_shell: true,
@@ -272,5 +298,8 @@ mod tests {
         // Still denied even with all web opt-ins.
         assert!(!is_rpc_allowed("secret.getMaster", &caps));
         assert!(!is_rpc_allowed("nativeTerminal.spawn", &caps));
+        assert!(!is_rpc_allowed("sftp.downloadFile", &caps));
+        assert!(!is_rpc_allowed("sftp.uploadFile", &caps));
+        assert!(!is_rpc_allowed("sftp.openRemoteEdit", &caps));
     }
 }

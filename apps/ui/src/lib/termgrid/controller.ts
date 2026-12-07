@@ -4,6 +4,7 @@
  */
 
 import { recordTerminalGeometry, registerTerminalPipeline } from './resizeDiagnostics';
+import { openExternalUrl } from '../externalUrl';
 import type { RpcClient } from '../rpc';
 import type { TerminalSnapshotEnvelope } from '../types';
 import { createWebviewDrawBarrier, type WebviewDrawTicket } from './webviewDrawBarrier';
@@ -1202,7 +1203,7 @@ export class NativeTerminalController {
       const url = r.url;
       if (!url) return;
       if (!/^https?:\/\//i.test(url) && !/^mailto:/i.test(url)) return;
-      window.open(url, '_blank', 'noopener,noreferrer');
+      void openExternalUrl(url);
     } catch {
       /* ignore */
     }

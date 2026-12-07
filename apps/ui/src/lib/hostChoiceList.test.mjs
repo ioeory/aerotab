@@ -13,3 +13,10 @@ test('host list supports ArrowDown/Up navigation that scrolls instead of returni
   // Last item must stay put on ArrowDown — do not wrap back to the search box.
   assert.match(source, /Math\.min\(focusableIds\.length - 1/);
 });
+
+test('host list supports collapsible groups and pinned selected hosts first', () => {
+  assert.match(source, /collapsibleGroups/);
+  assert.match(source, /selectedFirst/);
+  assert.match(source, /pinnedRows/);
+  assert.match(source, /aria-expanded/);
+});

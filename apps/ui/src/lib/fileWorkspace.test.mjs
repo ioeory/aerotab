@@ -84,3 +84,87 @@ test('chunk copier resumes from a breakpoint offset', async () => {
   assert.equal(queue.resumeOffsetForDestination(10, 10), 'skip-complete');
   assert.equal(queue.resumeOffsetForDestination(12, 10), 'conflict');
 });
+
+test('queue supports pause/resume while keeping leases, and in-place retry with stale-session profileId fallback', async () => {
+  let finish = () => {};
+  let execCount = 0;
+  let releases = 0;
+  let activeSession = 's-old';
+  let cancelCalls = 0;
+  const q = new queue.TransferQueue(
+    async (task, context) => {
+      execCount += 1;
+      if (execCount === 1) {
+        await new Promise((r) => { finish = r; });
+        context.checkCanceled();
+      }
+      if (execCount === 2) {
+        throw new Error('transient failure');
+      }
+      assert.equal(task.source.sessionId, undefined);
+      assert.equal(task.source.profileId, 'prof-1');
+    },
+    (id) => {
+      if (id !== activeSession) throw new Error('session closed');
+      return { release() { releases++; } };
+    },
+    async () => { cancelCalls += 1; },
+  );
+
+  const id1 = q.enqueue({
+    name: 'big.iso',
+    source: { kind: 'remote', sessionId: 's-old', profileId: 'prof-1', path: '/big.iso' },
+    destination: { kind: 'local', path: '/tmp/big.iso' },
+    entryKind: 'File',
+    size: 100,
+  });
+  const id2 = q.enqueue({
+    name: 'queued.txt',
+    source: { kind: 'remote', sessionId: 's-old', profileId: 'prof-1', path: '/queued.txt' },
+    destination: { kind: 'local', path: '/tmp/queued.txt' },
+    entryKind: 'File',
+    size: 10,
+  });
+
+  // execute() starts synchronously on the first task up to its first await.
+  assert.equal(execCount, 1);
+  assert.equal(q.tasks[0].status, 'running');
+  q.pause(id2);
+  assert.equal(q.tasks[1].status, 'paused');
+  q.pause(id1);
+  assert.equal(q.tasks[0].status, 'pausing');
+  assert.equal(cancelCalls, 1);
+  assert.equal(releases, 0);
+
+  finish();
+  await q.idle();
+  assert.equal(q.tasks[0].status, 'paused');
+  assert.equal(releases, 0); // leases retained while paused
+
+  // Resume id1 -> resumes same attempt and fails on exec 2, releasing lease.
+  q.resume(id1);
+  await q.idle();
+  assert.equal(q.tasks[0].status, 'error');
+  assert.equal(q.tasks[0].attempts, 1);
+  assert.equal(releases, 1);
+
+  // Old session closes; retry in-place clears stale sessionId, increments attempts, and succeeds via profileId.
+  activeSession = 's-new';
+  assert.equal(q.retry(id1), true);
+  await q.idle();
+  assert.equal(q.tasks[0].status, 'done');
+  assert.equal(q.tasks[0].attempts, 2);
+  assert.equal(typeof q.tasks[0].createdAt, 'number');
+  assert.equal(typeof q.tasks[0].startedAt, 'number');
+  assert.equal(typeof q.tasks[0].finishedAt, 'number');
+
+  const snapshot = q.serialize();
+  const restored = new queue.TransferQueue(async () => {}, () => ({ release() {} }));
+  restored.restore(snapshot);
+  assert.equal(restored.tasks[0].finishedAt, q.tasks[0].finishedAt);
+
+  // Delete paused queued task directly.
+  q.remove([id2]);
+  assert.equal(q.tasks.length, 1);
+  assert.equal(releases, 2);
+});

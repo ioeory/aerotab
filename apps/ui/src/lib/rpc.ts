@@ -102,8 +102,11 @@ export function selectClient(): RpcClient {
 }
 
 export function b64encode(bytes: Uint8Array): string {
+  const CHUNK = 0x8000;
   let bin = '';
-  for (const b of bytes) bin += String.fromCharCode(b);
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
   return btoa(bin);
 }
 

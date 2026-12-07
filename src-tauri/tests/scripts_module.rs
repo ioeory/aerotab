@@ -36,8 +36,8 @@ async fn confirmation_expiry_changes_and_cancellation_are_enforced() {
                 id: "s".into(),
                 name: "N".into(),
                 command: "echo ok".into(),
-                description: String::new(),
                 profile_id: Some("p".into()),
+                ..Default::default()
             },
             0,
         )

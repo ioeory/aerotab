@@ -1,6 +1,7 @@
 <script lang="ts">
  import {marked} from 'marked';
  import {i18n} from '../../lib/i18n.svelte';
+ import {openExternalUrl} from '../../lib/externalUrl';
  type Node={type:string;raw?:string;text?:string;depth?:number;href?:string;lang?:string;ordered?:boolean;start?:number;tokens?:Node[];items?:Node[];header?:{tokens:Node[]}[];rows?:{tokens:Node[]}[][]};
  let {text}:{text:string}=$props();
  const nodes=$derived(marked.lexer(text) as unknown as Node[]);
@@ -19,7 +20,7 @@
   {:else if node.type==='code'}<div class="code"><div class="code-head"><span>{node.lang??''}</span><button type="button" onclick={()=>copy(node.text??'')}>{i18n.t(`ai.${copied===node.text?'copied':'copy'}`)}</button></div><pre><code>{node.text}</code></pre></div>
   {:else if node.type==='blockquote'}<blockquote>{@render content(node.tokens??[])}</blockquote>
   {:else if node.type==='list'}{#if node.ordered}<ol start={node.start??1}>{#each node.items??[] as item}<li>{@render content(item.tokens??[])}</li>{/each}</ol>{:else}<ul>{#each node.items??[] as item}<li>{@render content(item.tokens??[])}</li>{/each}</ul>{/if}
-  {:else if node.type==='link'}{#if safeLink(node.href??'')}<a href={safeLink(node.href??'')} target="_blank" rel="noopener noreferrer">{@render content(node.tokens??[])}</a>{:else}{@render content(node.tokens??[])}{/if}
+  {:else if node.type==='link'}{#if safeLink(node.href??'')}<a href={safeLink(node.href??'')} target="_blank" rel="noopener noreferrer" onclick={e => { const href = safeLink(node.href ?? ''); if (href) { e.preventDefault(); void openExternalUrl(href); } }}>{@render content(node.tokens??[])}</a>{:else}{@render content(node.tokens??[])}{/if}
   {:else if node.type==='br'}<br/>
   {:else if node.type==='hr'}<hr/>
   {:else if node.type==='table'}<div class="table"><table><thead><tr>{#each node.header??[] as cell}<th>{@render content(cell.tokens)}</th>{/each}</tr></thead><tbody>{#each node.rows??[] as row}<tr>{#each row as cell}<td>{@render content(cell.tokens)}</td>{/each}</tr>{/each}</tbody></table></div>

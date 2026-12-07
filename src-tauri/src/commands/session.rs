@@ -15,6 +15,9 @@ struct OpenLocalParams {
     /// Optional arguments to pass to the shell (e.g. WSL `-d <distro>`).
     #[serde(default)]
     shell_args: Vec<String>,
+    /// Optional working directory for the local shell process.
+    #[serde(default)]
+    cwd: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -140,13 +143,16 @@ pub(super) fn register_sessions(dispatcher: &Dispatcher, state: Arc<AppState>) {
                     rows: p.rows.unwrap_or(24),
                     cols: p.cols.unwrap_or(80),
                 };
-                let mut channel = if let Some(shell) = p.shell.as_deref() {
-                    let cmd = crate::terminal::build_shell_command(shell, &p.shell_args);
-                    crate::terminal::PtyChannel::spawn(cmd, size)
-                        .map_err(|e| internal(e.to_string()))?
+                let mut cmd = if let Some(shell) = p.shell.as_deref() {
+                    crate::terminal::build_shell_command(shell, &p.shell_args)
                 } else {
-                    PtyChannel::spawn_default_shell(size).map_err(|e| internal(e.to_string()))?
+                    PtyChannel::build_default_shell_command()
                 };
+                if let Some(cwd) = p.cwd.as_deref().filter(|s| !s.trim().is_empty()) {
+                    cmd.cwd(validate_local_cwd(cwd)?);
+                }
+                let mut channel =
+                    PtyChannel::spawn(cmd, size).map_err(|e| internal(e.to_string()))?;
                 let rx = channel
                     .take_output()
                     .ok_or_else(|| internal("no output rx"))?;
@@ -517,5 +523,32 @@ pub(super) fn register_sessions(dispatcher: &Dispatcher, state: Arc<AppState>) {
                 serde_json::to_value(OpenLocalResult { meta }).map_err(|e| internal(e.to_string()))
             }
         });
+    }
+}
+
+fn validate_local_cwd(cwd: &str) -> Result<&str, RpcError> {
+    if !std::path::Path::new(cwd).is_dir() {
+        return Err(invalid_params("cwd is not an existing directory"));
+    }
+    Ok(cwd)
+}
+
+#[cfg(test)]
+mod session_cwd_tests {
+    use super::*;
+
+    #[test]
+    fn validate_local_cwd_accepts_existing_dir_and_rejects_missing_or_file_path() {
+        let dir = std::env::temp_dir();
+        let dir_str = dir.to_string_lossy().into_owned();
+        assert_eq!(validate_local_cwd(&dir_str).unwrap(), dir_str);
+        assert!(validate_local_cwd("/definitely/nonexistent/aerotab/dir_12345").is_err());
+
+        let file_path = dir.join(format!("aerotab-cwd-file-test-{}", std::process::id()));
+        std::fs::write(&file_path, b"not a dir").expect("write temp test file");
+        let file_str = file_path.to_string_lossy().into_owned();
+        let res = validate_local_cwd(&file_str);
+        let _ = std::fs::remove_file(&file_path);
+        assert!(res.is_err());
     }
 }

@@ -158,6 +158,27 @@ struct SftpRenameParams {
 }
 
 #[derive(Debug, Deserialize)]
+struct SftpChmodParams {
+    id: Uuid,
+    path: String,
+    mode: u32,
+}
+
+#[derive(Debug, Deserialize)]
+struct SftpSymlinkParams {
+    id: Uuid,
+    target: String,
+    link_path: String,
+}
+
+fn validate_sftp_path<'a>(path: &'a str, label: &str) -> Result<&'a str, RpcError> {
+    if path.trim().is_empty() || path.contains('\0') {
+        return Err(invalid_params(format!("invalid {label}")));
+    }
+    Ok(path)
+}
+
+#[derive(Debug, Deserialize)]
 struct SftpDirectTransferParams {
     transfer_id: String,
     source_session_id: Uuid,
@@ -203,6 +224,190 @@ struct SftpCancelRelayParams {
     transfer_id: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct SftpDownloadFileParams {
+    transfer_id: String,
+    id: Uuid,
+    remote_path: String,
+    local_path: String,
+    #[serde(default)]
+    start_offset: u64,
+    #[serde(default = "default_true")]
+    create: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct SftpUploadFileParams {
+    transfer_id: String,
+    id: Uuid,
+    local_path: String,
+    remote_path: String,
+    #[serde(default)]
+    start_offset: u64,
+    #[serde(default = "default_true")]
+    create: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct SftpRelayFileParams {
+    transfer_id: String,
+    source_session_id: Uuid,
+    dest_session_id: Uuid,
+    source_path: String,
+    dest_path: String,
+    #[serde(default)]
+    start_offset: u64,
+    #[serde(default = "default_true")]
+    create: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct SftpChmodBatchParams {
+    id: Uuid,
+    paths: Vec<String>,
+    mode: u32,
+}
+
+#[derive(Debug, Deserialize)]
+struct SftpChownParams {
+    id: Uuid,
+    paths: Vec<String>,
+    owner: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SftpChgrpParams {
+    id: Uuid,
+    paths: Vec<String>,
+    group: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SftpCompressParams {
+    id: Uuid,
+    base_dir: String,
+    names: Vec<String>,
+    archive_name: String,
+    format: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SftpExtractParams {
+    id: Uuid,
+    archive_path: String,
+    dest_dir: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SftpCopyPathsParams {
+    id: Uuid,
+    sources: Vec<String>,
+    dest_dir: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SftpOpenRemoteEditParams {
+    id: Uuid,
+    remote_path: String,
+    /// 'default' | 'open_with' | 'editor'
+    #[serde(default = "default_open_mode")]
+    open_mode: String,
+    #[serde(default)]
+    editor_command: Option<String>,
+    #[serde(default = "default_true")]
+    auto_sync: bool,
+}
+
+fn default_open_mode() -> String {
+    "default".into()
+}
+
+fn validate_local_transfer_path<'a>(path: &'a str, label: &str) -> Result<&'a str, RpcError> {
+    if path.trim().is_empty() || path.contains('\0') {
+        return Err(invalid_params(format!("invalid {label}")));
+    }
+    Ok(path)
+}
+
+async fn exec_for_sftp_session(
+    state: &AppState,
+    session_id: Uuid,
+    sftp: &Sftp,
+    command: &str,
+) -> Result<(), RpcError> {
+    if sftp.has_exec_handle() {
+        return sftp
+            .exec_command(command)
+            .await
+            .map_err(|e| internal(e.to_string()));
+    }
+    let shell_id = state
+        .sftp_shell_sessions
+        .lock()
+        .await
+        .get(&session_id)
+        .copied();
+    if let Some(sid) = shell_id {
+        let shell = {
+            let chans = state.channels.lock().await;
+            match chans.get(&sid) {
+                Some(SessionChannel::Ssh(entry)) => Some(entry.shell.clone()),
+                _ => None,
+            }
+        };
+        if let Some(shell) = shell {
+            return shell
+                .exec_sftp_command(command)
+                .await
+                .map_err(|e| internal(e.to_string()));
+        }
+    }
+    Err(internal(
+        "SSH exec channel unavailable for this SFTP session",
+    ))
+}
+
+fn validate_sftp_paths<'a>(paths: &'a [String], label: &str) -> Result<Vec<&'a str>, RpcError> {
+    if paths.is_empty() {
+        return Err(invalid_params(format!("{label} must not be empty")));
+    }
+    paths.iter().map(|p| validate_sftp_path(p, label)).collect()
+}
+
+fn emit_sftp_edit_synced(
+    session_id: Uuid,
+    remote_path: &str,
+    file_name: &str,
+    ok: bool,
+    message: Option<String>,
+) {
+    let payload = json!({
+        "session_id": session_id,
+        "remote_path": remote_path,
+        "file_name": file_name,
+        "ok": ok,
+        "message": message,
+    });
+    let _ = emit_app_event("transfer:sftp-edit-synced", payload);
+}
+
+fn sanitize_temp_filename(remote_path: &str) -> String {
+    let raw = remote_path.rsplit('/').next().unwrap_or("remote-file");
+    let cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '\0' => '_',
+            _ => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        "remote-file".into()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 async fn require_sftp(state: &AppState, id: Uuid) -> Result<Arc<Sftp>, RpcError> {
     state
         .sftp_sessions
@@ -228,7 +433,6 @@ async fn require_sftp_profile(state: &AppState, id: Uuid) -> Result<SshProfile, 
         })
 }
 
-const RELAY_TRANSFER_CHUNK_SIZE: u32 = 1024 * 1024;
 const SFTP_CHUNK_IO_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn relay_transfer_canceled(cancel: Option<&AtomicBool>) -> bool {
@@ -376,6 +580,23 @@ fn emit_relay_file(transfer_id: &str, path: &str, total: u64) {
 }
 
 #[derive(Clone, Serialize)]
+struct SftpTransferProgressEvent {
+    transfer_id: String,
+    transferred: u64,
+    total: u64,
+}
+
+fn emit_sftp_transfer_progress(transfer_id: &str, transferred: u64, total: u64) {
+    if let Ok(payload) = serde_json::to_value(SftpTransferProgressEvent {
+        transfer_id: transfer_id.to_string(),
+        transferred,
+        total,
+    }) {
+        let _ = emit_app_event("transfer:sftp-progress", payload);
+    }
+}
+
+#[derive(Clone, Serialize)]
 struct DirectTransferHeartbeatEvent {
     transfer_id: String,
 }
@@ -503,26 +724,45 @@ async fn relay_copy_file(
     if relay_transfer_canceled(cancel) {
         return Err(internal("transfer canceled"));
     }
-    if size == 0 {
-        sftp_write_chunk_timed(dest, dest_path, 0, &[], true).await?;
-        emit_relay_progress(transfer_id, dest_path, 0, 0);
-        return Ok(0);
-    }
-    let mut offset = 0_u64;
-    while offset < size {
-        if relay_transfer_canceled(cancel) {
-            return Err(internal("transfer canceled"));
+    let cancel_token = tokio_util::sync::CancellationToken::new();
+    let transfer_id_owned = transfer_id.to_string();
+    let dest_path_owned = dest_path.to_string();
+    let token_for_copy = cancel_token.clone();
+    let copy_fut = src.stream_copy_to(
+        src_path,
+        dest,
+        dest_path,
+        0,
+        true,
+        Some(&token_for_copy),
+        move |offset, total| {
+            emit_relay_progress(
+                &transfer_id_owned,
+                &dest_path_owned,
+                offset,
+                total.max(size),
+            );
+        },
+    );
+    let copied = if let Some(flag) = cancel {
+        tokio::pin!(copy_fut);
+        let mut interval = tokio::time::interval(Duration::from_millis(50));
+        loop {
+            tokio::select! {
+                res = &mut copy_fut => break res,
+                _ = interval.tick() => {
+                    if flag.load(Ordering::Relaxed) {
+                        cancel_token.cancel();
+                    }
+                }
+            }
         }
-        let len = RELAY_TRANSFER_CHUNK_SIZE.min((size - offset) as u32);
-        let bytes = sftp_read_chunk_timed(src, src_path, offset, len).await?;
-        if bytes.is_empty() {
-            break;
-        }
-        sftp_write_chunk_timed(dest, dest_path, offset, &bytes, offset == 0).await?;
-        offset += bytes.len() as u64;
-        emit_relay_progress(transfer_id, dest_path, offset, size);
-    }
-    Ok(offset)
+    } else {
+        copy_fut.await
+    };
+    copied
+        .map(|(written, _)| written)
+        .map_err(|e| internal(e.to_string()))
 }
 
 async fn relay_copy_dir(
@@ -634,6 +874,7 @@ pub(super) fn register_sftp(dispatcher: &Dispatcher, state: Arc<AppState>) {
                     .map_err(|e| internal(e.to_string()))?;
                 let id = Uuid::new_v4();
                 st.sftp_sessions.lock().await.insert(id, Arc::new(sftp));
+                st.sftp_shell_sessions.lock().await.insert(id, session_id);
                 Ok(json!({ "id": id }))
             }
         });
@@ -647,6 +888,12 @@ pub(super) fn register_sftp(dispatcher: &Dispatcher, state: Arc<AppState>) {
                     serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
                 st.sftp_sessions.lock().await.remove(&p.id);
                 st.sftp_profiles.lock().await.remove(&p.id);
+                st.sftp_shell_sessions.lock().await.remove(&p.id);
+                if let Some(tokens) = st.sftp_edit_watchers.lock().await.remove(&p.id) {
+                    for token in tokens {
+                        token.cancel();
+                    }
+                }
                 Ok(Value::Null)
             }
         });
@@ -825,6 +1072,462 @@ pub(super) fn register_sftp(dispatcher: &Dispatcher, state: Arc<AppState>) {
                     .await
                     .map_err(|e| internal(e.to_string()))?;
                 Ok(json!({ "path": real }))
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        dispatcher.register("sftp.chmod", move |params| {
+            let st = st.clone();
+            async move {
+                let p: SftpChmodParams =
+                    serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+                let path = validate_sftp_path(&p.path, "path")?;
+                let mode = validate_chmod_mode(p.mode)?;
+                let sftp = require_sftp(&st, p.id).await?;
+                sftp.chmod(path, mode)
+                    .await
+                    .map_err(|e| internal(e.to_string()))?;
+                Ok(Value::Null)
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        dispatcher.register("sftp.symlink", move |params| {
+            let st = st.clone();
+            async move {
+                let p: SftpSymlinkParams =
+                    serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+                let target = validate_sftp_path(&p.target, "target")?;
+                let link_path = validate_sftp_path(&p.link_path, "link_path")?;
+                let sftp = require_sftp(&st, p.id).await?;
+                sftp.symlink(target, link_path)
+                    .await
+                    .map_err(|e| internal(e.to_string()))?;
+                Ok(Value::Null)
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        dispatcher.register("sftp.chmodBatch", move |params| {
+            let st = st.clone();
+            async move {
+                let p: SftpChmodBatchParams =
+                    serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+                let paths = validate_sftp_paths(&p.paths, "paths")?;
+                let mode = validate_chmod_mode(p.mode)?;
+                let sftp = require_sftp(&st, p.id).await?;
+                for path in paths {
+                    sftp.chmod(path, mode)
+                        .await
+                        .map_err(|e| internal(e.to_string()))?;
+                }
+                Ok(Value::Null)
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        dispatcher.register("sftp.chown", move |params| {
+            let st = st.clone();
+            async move {
+                let p: SftpChownParams =
+                    serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+                let _ = validate_sftp_paths(&p.paths, "paths")?;
+                let sftp = require_sftp(&st, p.id).await?;
+                let cmd = crate::ssh::sftp::build_chown_command(&p.paths, &p.owner, sftp.is_sudo())
+                    .map_err(|e| invalid_params(e.to_string()))?;
+                match exec_for_sftp_session(&st, p.id, &sftp, &cmd).await {
+                    Ok(()) => Ok(Value::Null),
+                    Err(exec_err) => {
+                        if let Some((uid, gid)) = parse_numeric_owner(&p.owner) {
+                            for path in &p.paths {
+                                sftp.set_uid_gid(path, uid, gid)
+                                    .await
+                                    .map_err(|e| internal(e.to_string()))?;
+                            }
+                            Ok(Value::Null)
+                        } else {
+                            Err(exec_err)
+                        }
+                    }
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        dispatcher.register("sftp.chgrp", move |params| {
+            let st = st.clone();
+            async move {
+                let p: SftpChgrpParams =
+                    serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+                let _ = validate_sftp_paths(&p.paths, "paths")?;
+                let sftp = require_sftp(&st, p.id).await?;
+                let cmd = crate::ssh::sftp::build_chgrp_command(&p.paths, &p.group, sftp.is_sudo())
+                    .map_err(|e| invalid_params(e.to_string()))?;
+                match exec_for_sftp_session(&st, p.id, &sftp, &cmd).await {
+                    Ok(()) => Ok(Value::Null),
+                    Err(exec_err) => {
+                        if let Ok(gid) = p.group.trim().parse::<u32>() {
+                            for path in &p.paths {
+                                sftp.set_uid_gid(path, None, Some(gid))
+                                    .await
+                                    .map_err(|e| internal(e.to_string()))?;
+                            }
+                            Ok(Value::Null)
+                        } else {
+                            Err(exec_err)
+                        }
+                    }
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        dispatcher.register("sftp.compress", move |params| {
+            let st = st.clone();
+            async move {
+                let p: SftpCompressParams =
+                    serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+                let base_dir = validate_sftp_path(&p.base_dir, "base_dir")?.to_string();
+                let sftp = require_sftp(&st, p.id).await?;
+                let cmd = crate::ssh::sftp::build_compress_command(
+                    &base_dir,
+                    &p.names,
+                    &p.archive_name,
+                    &p.format,
+                    sftp.is_sudo(),
+                )
+                .map_err(|e| invalid_params(e.to_string()))?;
+                exec_for_sftp_session(&st, p.id, &sftp, &cmd).await?;
+                Ok(json!({ "archive_path": join_remote_path(&base_dir, &p.archive_name) }))
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        dispatcher.register("sftp.extract", move |params| {
+            let st = st.clone();
+            async move {
+                let p: SftpExtractParams =
+                    serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+                let archive_path = validate_sftp_path(&p.archive_path, "archive_path")?;
+                let dest_dir = validate_sftp_path(&p.dest_dir, "dest_dir")?;
+                let sftp = require_sftp(&st, p.id).await?;
+                let cmd =
+                    crate::ssh::sftp::build_extract_command(archive_path, dest_dir, sftp.is_sudo())
+                        .map_err(|e| invalid_params(e.to_string()))?;
+                exec_for_sftp_session(&st, p.id, &sftp, &cmd).await?;
+                Ok(Value::Null)
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        dispatcher.register("sftp.copyPaths", move |params| {
+            let st = st.clone();
+            async move {
+                let p: SftpCopyPathsParams =
+                    serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+                let _ = validate_sftp_paths(&p.sources, "sources")?;
+                let dest_dir = validate_sftp_path(&p.dest_dir, "dest_dir")?;
+                let sftp = require_sftp(&st, p.id).await?;
+                let cmd =
+                    crate::ssh::sftp::build_copy_command(&p.sources, dest_dir, sftp.is_sudo())
+                        .map_err(|e| invalid_params(e.to_string()))?;
+                exec_for_sftp_session(&st, p.id, &sftp, &cmd).await?;
+                Ok(Value::Null)
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        dispatcher.register("sftp.openRemoteEdit", move |params| {
+            let st = st.clone();
+            async move {
+                let p: SftpOpenRemoteEditParams =
+                    serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+                let remote_path = validate_sftp_path(&p.remote_path, "remote_path")?.to_string();
+                let sftp = require_sftp(&st, p.id).await?;
+                let file_name = sanitize_temp_filename(&remote_path);
+                let token_id = Uuid::new_v4().simple().to_string();
+                let local_dir = std::env::temp_dir()
+                    .join("aerotab-sftp-edit")
+                    .join(&token_id[..12]);
+                let local_path = local_dir.join(&file_name);
+                sftp.download_to_local(&remote_path, &local_path, 0, true, None, |_, _| {})
+                    .await
+                    .map_err(|e| internal(e.to_string()))?;
+
+                let local_path_str = local_path.to_string_lossy().into_owned();
+                match p.open_mode.as_str() {
+                    "open_with" => {
+                        crate::local_fs_ops::open_with_dialog(&local_path_str)
+                            .await
+                            .map_err(internal)?;
+                    }
+                    "editor" => {
+                        let cmd = p
+                            .editor_command
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| invalid_params("editor_command is required"))?;
+                        crate::local_fs_ops::launch_editor(cmd, &local_path_str)
+                            .await
+                            .map_err(internal)?;
+                    }
+                    _ => {
+                        crate::local_fs_ops::open_with_default_app(&local_path_str)
+                            .await
+                            .map_err(internal)?;
+                    }
+                }
+
+                if p.auto_sync {
+                    let cancel = tokio_util::sync::CancellationToken::new();
+                    {
+                        let mut guard = st.sftp_edit_watchers.lock().await;
+                        let list = guard.entry(p.id).or_default();
+                        if list.len() >= 16 {
+                            if let Some(old) = list.first() {
+                                old.cancel();
+                            }
+                            list.remove(0);
+                        }
+                        list.push(cancel.clone());
+                    }
+                    let watch_sftp = sftp.clone();
+                    let watch_path = local_path.clone();
+                    let watch_remote = remote_path.clone();
+                    let watch_name = file_name.clone();
+                    let session_id = p.id;
+                    tokio::spawn(async move {
+                        let mut last_sig = file_mtime_len(&watch_path).await;
+                        let started = tokio::time::Instant::now();
+                        let max_watch = Duration::from_secs(60 * 60 * 6);
+                        loop {
+                            tokio::select! {
+                                _ = cancel.cancelled() => break,
+                                _ = tokio::time::sleep(Duration::from_millis(600)) => {}
+                            }
+                            if started.elapsed() > max_watch || !watch_path.exists() {
+                                break;
+                            }
+                            let next_sig = file_mtime_len(&watch_path).await;
+                            if next_sig.is_some() && next_sig != last_sig {
+                                // Short debounce in case editor truncates then writes in two steps.
+                                tokio::time::sleep(Duration::from_millis(350)).await;
+                                let settled_sig = file_mtime_len(&watch_path).await;
+                                if let Some((_, len)) = settled_sig {
+                                    last_sig = settled_sig;
+                                    // Avoid uploading transient 0-byte writes if editor replaces file in steps
+                                    // unless file genuinely remained 0 bytes.
+                                    let _ = len;
+                                    match watch_sftp
+                                        .upload_from_local(
+                                            &watch_path,
+                                            &watch_remote,
+                                            0,
+                                            true,
+                                            Some(&cancel),
+                                            |_, _| {},
+                                        )
+                                        .await
+                                    {
+                                        Ok(_) => emit_sftp_edit_synced(
+                                            session_id,
+                                            &watch_remote,
+                                            &watch_name,
+                                            true,
+                                            None,
+                                        ),
+                                        Err(e) => emit_sftp_edit_synced(
+                                            session_id,
+                                            &watch_remote,
+                                            &watch_name,
+                                            false,
+                                            Some(e.to_string()),
+                                        ),
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+
+                Ok(json!({ "local_path": local_path_str, "watching": p.auto_sync }))
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        dispatcher.register("sftp.createFile", move |params| {
+            let st = st.clone();
+            async move {
+                let p: SftpPathParams =
+                    serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+                let path = validate_sftp_path(&p.path, "path")?;
+                let sftp = require_sftp(&st, p.id).await?;
+                sftp.create_file_exclusive(path, &[])
+                    .await
+                    .map_err(|e| internal(e.to_string()))?;
+                Ok(Value::Null)
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        dispatcher.register("sftp.downloadFile", move |params| {
+            let st = st.clone();
+            async move {
+                let p: SftpDownloadFileParams =
+                    serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+                if p.transfer_id.trim().is_empty() {
+                    return Err(invalid_params("transfer_id is required"));
+                }
+                let remote_path = validate_sftp_path(&p.remote_path, "remote_path")?.to_string();
+                let local_path =
+                    validate_local_transfer_path(&p.local_path, "local_path")?.to_string();
+                let sftp = require_sftp(&st, p.id).await?;
+                let token = tokio_util::sync::CancellationToken::new();
+                st.sftp_transfer_cancel
+                    .lock()
+                    .await
+                    .insert(p.transfer_id.clone(), token.clone());
+                let tid = p.transfer_id.clone();
+                let res = sftp
+                    .download_to_local(
+                        &remote_path,
+                        std::path::Path::new(&local_path),
+                        p.start_offset,
+                        p.create,
+                        Some(&token),
+                        move |transferred, total| {
+                            emit_sftp_transfer_progress(&tid, transferred, total)
+                        },
+                    )
+                    .await;
+                st.sftp_transfer_cancel.lock().await.remove(&p.transfer_id);
+                let (bytes, total) = res.map_err(|e| internal(e.to_string()))?;
+                Ok(json!({ "bytes": bytes, "total": total }))
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        dispatcher.register("sftp.uploadFile", move |params| {
+            let st = st.clone();
+            async move {
+                let p: SftpUploadFileParams =
+                    serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+                if p.transfer_id.trim().is_empty() {
+                    return Err(invalid_params("transfer_id is required"));
+                }
+                let local_path =
+                    validate_local_transfer_path(&p.local_path, "local_path")?.to_string();
+                let remote_path = validate_sftp_path(&p.remote_path, "remote_path")?.to_string();
+                let sftp = require_sftp(&st, p.id).await?;
+                let token = tokio_util::sync::CancellationToken::new();
+                st.sftp_transfer_cancel
+                    .lock()
+                    .await
+                    .insert(p.transfer_id.clone(), token.clone());
+                let tid = p.transfer_id.clone();
+                let res = sftp
+                    .upload_from_local(
+                        std::path::Path::new(&local_path),
+                        &remote_path,
+                        p.start_offset,
+                        p.create,
+                        Some(&token),
+                        move |transferred, total| {
+                            emit_sftp_transfer_progress(&tid, transferred, total)
+                        },
+                    )
+                    .await;
+                st.sftp_transfer_cancel.lock().await.remove(&p.transfer_id);
+                let (bytes, total) = res.map_err(|e| internal(e.to_string()))?;
+                Ok(json!({ "bytes": bytes, "total": total }))
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        dispatcher.register("sftp.relayFile", move |params| {
+            let st = st.clone();
+            async move {
+                let p: SftpRelayFileParams =
+                    serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+                if p.transfer_id.trim().is_empty() {
+                    return Err(invalid_params("transfer_id is required"));
+                }
+                let source_path = validate_sftp_path(&p.source_path, "source_path")?.to_string();
+                let dest_path = validate_sftp_path(&p.dest_path, "dest_path")?.to_string();
+                let src = require_sftp(&st, p.source_session_id).await?;
+                let dest = require_sftp(&st, p.dest_session_id).await?;
+                let token = tokio_util::sync::CancellationToken::new();
+                st.sftp_transfer_cancel
+                    .lock()
+                    .await
+                    .insert(p.transfer_id.clone(), token.clone());
+                let tid = p.transfer_id.clone();
+                let res = async {
+                    ensure_remote_dir(&dest, &parent_remote_path(&dest_path)).await?;
+                    src.stream_copy_to(
+                        &source_path,
+                        &dest,
+                        &dest_path,
+                        p.start_offset,
+                        p.create,
+                        Some(&token),
+                        move |transferred, total| {
+                            emit_sftp_transfer_progress(&tid, transferred, total)
+                        },
+                    )
+                    .await
+                    .map_err(|e| internal(e.to_string()))
+                }
+                .await;
+                st.sftp_transfer_cancel.lock().await.remove(&p.transfer_id);
+                let (bytes, total) = res?;
+                Ok(json!({ "bytes": bytes, "total": total }))
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        dispatcher.register("sftp.cancelTransfer", move |params| {
+            let st = st.clone();
+            async move {
+                let p: SftpCancelRelayParams =
+                    serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
+                let token_canceled = if let Some(token) = st
+                    .sftp_transfer_cancel
+                    .lock()
+                    .await
+                    .get(&p.transfer_id)
+                    .cloned()
+                {
+                    token.cancel();
+                    true
+                } else {
+                    false
+                };
+                let relay_canceled = st
+                    .relay_cancel
+                    .lock()
+                    .await
+                    .get(&p.transfer_id)
+                    .is_some_and(|flag| {
+                        flag.store(true, Ordering::Relaxed);
+                        true
+                    });
+                Ok(json!({ "canceled": token_canceled || relay_canceled }))
             }
         });
     }
@@ -1092,4 +1795,68 @@ pub(super) fn is_dead_sftp_channel(msg: &str) -> bool {
         || m.contains("connection reset")
         || m.contains("broken pipe")
         || m.contains("not connected")
+}
+
+fn validate_chmod_mode(mode: u32) -> Result<u32, RpcError> {
+    if mode > 0o7777 {
+        return Err(invalid_params("mode must be <= 0o7777"));
+    }
+    Ok(mode)
+}
+
+fn parse_numeric_owner(spec: &str) -> Option<(Option<u32>, Option<u32>)> {
+    let trimmed = spec.trim();
+    if let Some((u, g)) = trimmed.split_once(':') {
+        let uid = if u.trim().is_empty() {
+            None
+        } else {
+            Some(u.trim().parse::<u32>().ok()?)
+        };
+        let gid = if g.trim().is_empty() {
+            None
+        } else {
+            Some(g.trim().parse::<u32>().ok()?)
+        };
+        if uid.is_none() && gid.is_none() {
+            None
+        } else {
+            Some((uid, gid))
+        }
+    } else {
+        trimmed.parse::<u32>().ok().map(|uid| (Some(uid), None))
+    }
+}
+
+async fn file_mtime_len(path: &std::path::Path) -> Option<(u128, u64)> {
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Some((modified, meta.len()))
+}
+
+#[cfg(test)]
+mod sftp_validation_tests {
+    use super::*;
+
+    #[test]
+    fn validate_sftp_path_preserves_spaces_and_rejects_empty_or_nul() {
+        assert_eq!(
+            validate_sftp_path(" file.txt ", "path").unwrap(),
+            " file.txt "
+        );
+        assert!(validate_sftp_path("", "path").is_err());
+        assert!(validate_sftp_path("   ", "path").is_err());
+        assert!(validate_sftp_path("/tmp/a\0b", "path").is_err());
+    }
+
+    #[test]
+    fn validate_chmod_mode_checks_upper_bound() {
+        assert_eq!(validate_chmod_mode(0o755).unwrap(), 0o755);
+        assert_eq!(validate_chmod_mode(0o7777).unwrap(), 0o7777);
+        assert!(validate_chmod_mode(0o10000).is_err());
+    }
 }

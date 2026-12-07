@@ -519,6 +519,10 @@ impl SshShell {
     ) -> Result<crate::ssh::sftp::Sftp, SshError> {
         crate::ssh::sftp::open_subsystem_on_handle(&self._handle, options).await
     }
+
+    pub(crate) async fn exec_sftp_command(&self, command: &str) -> Result<(), SshError> {
+        crate::ssh::sftp::exec_on_handle(&self._handle, command).await
+    }
 }
 
 /// Connects to `profile.host:port`, authenticates, and opens an interactive
@@ -569,6 +573,7 @@ pub fn ssh_config(transport: &SshTransportSettings) -> Arc<client::Config> {
         inactivity_timeout: Some(transport.inactivity_timeout),
         keepalive_interval: Some(transport.keepalive_interval),
         keepalive_max: transport.keepalive_max,
+        window_size: 8 * 1024 * 1024,
         ..Default::default()
     })
 }

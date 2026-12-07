@@ -115,6 +115,7 @@
   import { sessionEndedGate } from '../lib/sessionEndedGate.svelte';
   import { terminalUi, type TerminalFrontendKind } from '../lib/terminalUi.svelte';
   import { isDesktopRuntime } from '../lib/webCapabilities';
+  import { openExternalUrl } from '../lib/externalUrl';
 
   interface Props {
     rpc: RpcClient;
@@ -1145,7 +1146,7 @@
           const ok = (linkModifier === 'ctrl' && ev.ctrlKey)
             || (linkModifier === 'alt' && ev.altKey)
             || (linkModifier === 'meta' && ev.metaKey);
-          if (ok) window.open(uri, '_blank', 'noopener,noreferrer');
+          if (ok) void openExternalUrl(uri);
         };
     term.loadAddon(new WebLinksAddon(linkHandler));
     term.open(host);

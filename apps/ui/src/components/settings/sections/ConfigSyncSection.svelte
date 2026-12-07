@@ -10,6 +10,7 @@
   import { RefreshCw, Play } from '@lucide/svelte';
   import { b64decode, b64encode, type RpcClient } from '../../../lib/rpc';
   import { i18n } from '../../../lib/i18n.svelte';
+  import { openExternalUrl } from '../../../lib/externalUrl';
   import { appConfirm } from '../../../lib/confirm.svelte';
   import { settingsCoord } from '../../../lib/settingsStore.svelte';
   import {
@@ -1350,7 +1351,7 @@
           <div class="oauth-hint">
             Open
             {#if safeVerificationUri}
-              <a href={safeVerificationUri} target="_blank" rel="noopener noreferrer">{safeVerificationUri}</a>
+              <a href={safeVerificationUri} target="_blank" rel="noopener noreferrer" onclick={(e) => { e.preventDefault(); void openExternalUrl(safeVerificationUri); }}>{safeVerificationUri}</a>
             {:else}
               <span>{oauthDevice.verificationUri}</span>
             {/if}

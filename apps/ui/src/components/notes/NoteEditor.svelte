@@ -3,7 +3,7 @@
   import DOMPurify from 'dompurify';
   import HostChoiceList, { profileChoices } from '../HostChoiceList.svelte';
   import type { Component } from 'svelte';
-  import { Bold, ChevronLeft, Code, Ellipsis, Eye, FileDown, Heading, Image, Italic, Link, List, ListOrdered, ListTodo, Minus, Pencil, Quote, Redo2, RotateCw, Server, SquareCode, Strikethrough, Table, Tag, Undo2 } from '@lucide/svelte';
+  import { Bold, ChevronLeft, Code, Columns2, Ellipsis, Eye, FileDown, Heading, Image, Italic, Link, List, ListOrdered, ListTodo, Minus, Pencil, Quote, Redo2, RotateCw, Server, SquareCode, Strikethrough, Table, Tag, Undo2 } from '@lucide/svelte';
   import type { Note } from '../../lib/notesCore';
   import { renderMarkdown } from '../../lib/notesCore';
   import { applyFormat, continueList, shortcutFormat, type FormatKind, type TextEdit } from '../../lib/notesFormat';
@@ -12,11 +12,16 @@
   import { nm } from '../../lib/notesMessages';
   import { exportNote } from '../../lib/notesFiles';
   import { hydrateMermaid, mermaidBlocks, mermaidTheme } from '../../lib/notesMermaid';
+  import { externalLinks } from '../../lib/externalUrl';
+
   let { store, note, profiles = [], onError, onBack }: { store: NotesStore; note: Note; profiles?: StoredProfile[]; onError: (message: string) => void; onBack?: () => void } = $props();
   let draft = $state(untrack(() => store.draft(note)));
   $effect(() => { const current = note; untrack(() => { draft = store.draft(current); }); });
   let preview = $state(false);
+  let split = $state(false);
   let previewEl = $state<HTMLElement>();
+  const showPreview = $derived(preview || (split && !onBack));
+  const showEditor = $derived(!preview || (split && !onBack));
   const NOTE_PURIFY_CONFIG = {
     ALLOWED_TAGS: [
       'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
@@ -33,7 +38,7 @@
     ALLOWED_URI_REGEXP: /^(?:https?:|mailto:)/i,
   };
   const previewHtml = $derived(
-    preview ? DOMPurify.sanitize(renderMarkdown(draft.value.markdown), NOTE_PURIFY_CONFIG) : '',
+    showPreview ? DOMPurify.sanitize(renderMarkdown(draft.value.markdown), NOTE_PURIFY_CONFIG) : '',
   );
   const readThemeMode = () => document.documentElement.dataset.themeMode;
   let themeMode = $state(readThemeMode());
@@ -119,7 +124,12 @@
     <input aria-label={nm('noteTitle')} placeholder={nm('noteTitle')} class="title" bind:value={draft.value.title} oninput={changed} />
     <span role="status" class="status" class:error={draft.status === 'error'} class:dirty={draft.status !== 'saved' && draft.status !== 'error'}>{nm(draft.status)}</span>
     {#if draft.status === 'error'}<button class="icon danger" title={nm('retry')} aria-label={nm('retry')} onclick={save}><RotateCw size={15} /></button>{/if}
-    <button class="icon" aria-pressed={preview} title={preview ? nm('edit') : nm('preview')} aria-label={preview ? nm('edit') : nm('preview')} onclick={() => preview = !preview}>
+    {#if !onBack}
+      <button class="icon split-btn" aria-pressed={split} title={nm('splitPreview')} aria-label={nm('splitPreview')} onclick={() => { split = !split; if (split) preview = false; }}>
+        <Columns2 size={15} />
+      </button>
+    {/if}
+    <button class="icon" aria-pressed={preview} title={preview ? nm('edit') : nm('preview')} aria-label={preview ? nm('edit') : nm('preview')} onclick={() => { split = false; preview = !preview; }}>
       {#if preview}<Pencil size={15} />{:else}<Eye size={15} />{/if}
     </button>
     <details class="menu" data-popover>
@@ -133,15 +143,20 @@
     <label class="tags" title={nm('tags')}><Tag size={13} /><input aria-label={nm('tags')} placeholder={nm('tags')} value={draft.value.tags.join(', ')} oninput={event => { draft.value.tags = event.currentTarget.value.split(',').map(v => v.trim()).filter(Boolean); changed(); }} /></label>
     <details class="menu" data-popover>
       <summary class="chip" title={nm('profiles')} aria-label={`${nm('profiles')} (${draft.value.profile_ids.length})`}><Server size={13} />{draft.value.profile_ids.length}</summary>
-      <div class="popover right hosts">
-        <HostChoiceList choices={hostChoices} selected={draft.value.profile_ids} onChange={ids => { draft.value.profile_ids = ids; changed(); }} />
+      <div class="popover right hosts" class:compact-hosts={!!onBack}>
+        <HostChoiceList
+          choices={hostChoices}
+          selected={draft.value.profile_ids}
+          groupSelection
+          collapsibleGroups
+          selectedFirst
+          selectedLabel={nm('profiles')}
+          onChange={ids => { draft.value.profile_ids = ids; changed(); }}
+        />
       </div>
     </details>
   </div>
-  {#if preview}
-    <article class="preview" bind:this={previewEl}>{@html previewHtml}</article>
-    <p class="hint">{nm('images')}</p>
-  {:else}
+  {#if showEditor}
     <div class="format" role="toolbar" aria-label={nm('edit')}>
       <div class="tools">
       <button class="icon" title={`${nm('undo')} (Ctrl+Z)`} aria-label={nm('undo')} disabled={!history.length} onclick={() => undo()}><Undo2 size={15} /></button>
@@ -156,11 +171,21 @@
         </div>
       </details>
     </div>
-    <textarea bind:this={textarea} aria-label={nm('body')} placeholder={nm('bodyPlaceholder')} spellcheck="false" value={draft.value.markdown} oninput={event => { snapshot(); draft.value.markdown = event.currentTarget.value; changed(); }} onkeydown={keydown}></textarea>
+  {/if}
+  <div class="body-panes" class:split={split && !onBack}>
+    {#if showEditor}
+      <textarea bind:this={textarea} aria-label={nm('body')} placeholder={nm('bodyPlaceholder')} spellcheck="false" value={draft.value.markdown} oninput={event => { snapshot(); draft.value.markdown = event.currentTarget.value; changed(); }} onkeydown={keydown}></textarea>
+    {/if}
+    {#if showPreview}
+      <article class="preview" bind:this={previewEl} use:externalLinks={err => onError(String(err))}>{@html previewHtml}</article>
+    {/if}
+  </div>
+  {#if showPreview}
+    <p class="hint">{nm('images')}</p>
   {/if}
 </div>
 <style>
-  .editor { display:flex; flex-direction:column; height:100%; min-height:0; color:var(--color-fg); }
+  .editor { display:flex; flex-direction:column; flex:1; width:100%; min-width:0; height:100%; min-height:0; color:var(--color-fg); }
   .bar { display:flex; align-items:center; gap:4px; padding:6px 8px; border-bottom:1px solid var(--color-border-soft); }
   .meta { display:flex; align-items:center; gap:6px; padding:4px 8px; border-bottom:1px solid var(--color-border-soft); }
   .format { display:flex; align-items:center; gap:2px; padding:3px 6px; border-bottom:1px solid var(--color-border-soft); flex-shrink:0; }
@@ -181,12 +206,18 @@
   .menu { position:relative; flex-shrink:0; } .menu>summary { list-style:none; cursor:pointer; } .menu>summary::-webkit-details-marker { display:none; }
   .popover { position:absolute; top:calc(100% + 4px); left:0; z-index:20; min-width:170px; max-height:260px; overflow:auto; display:flex; flex-direction:column; padding:4px; background:var(--color-surface-raised); border:1px solid var(--color-border); border-radius:7px; box-shadow:0 8px 24px var(--color-overlay); }
   .popover.right { left:auto; right:0; }
+  .popover.hosts { width:min(360px, 84vw); max-height:min(420px, 68vh); padding:8px; }
+  .popover.hosts.compact-hosts { width:min(300px, calc(100vw - 32px)); }
   .popover button { display:flex; align-items:center; gap:8px; width:100%; padding:6px 8px; border:0; border-radius:4px; background:none; cursor:pointer; text-align:left; font-size:12px; white-space:nowrap; }
   .popover button:hover { background:var(--color-surface-hover); }
-  textarea { flex:1; min-height:120px; resize:none; border:0; outline:none; padding:10px 12px; background:none; color:inherit; font-family:var(--font-mono, monospace); font-size:13px; line-height:1.65; tab-size:2; }
+  .body-panes { flex:1; min-height:0; min-width:0; display:flex; flex-direction:column; }
+  .body-panes.split { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); grid-template-rows:minmax(0, 1fr); }
+  .body-panes.split textarea { border-right:1px solid var(--color-border-soft); }
+  textarea { flex:1; width:100%; min-width:0; min-height:120px; resize:none; border:0; outline:none; padding:12px 16px; background:none; color:inherit; font-family:var(--font-mono, monospace); font-size:13px; line-height:1.65; tab-size:2; }
   .hint { margin:0; padding:6px 12px; font-size:11px; color:var(--color-fg-subtle); border-top:1px solid var(--color-border-soft); flex-shrink:0; }
-  .preview { flex:1; min-height:0; overflow:auto; padding:10px 14px; line-height:1.7; overflow-wrap:anywhere; }
-  .preview :global(table) { border-collapse:collapse; display:block; overflow:auto; } .preview :global(th), .preview :global(td) { border:1px solid var(--color-border); padding:6px 10px; } .preview :global(ul), .preview :global(ol) { padding-left:24px; } .preview :global(ul) { list-style:disc; } .preview :global(ol) { list-style:decimal; } .preview :global(a) { color:var(--color-accent-text); text-decoration:underline; } .preview :global(h1), .preview :global(h2), .preview :global(h3) { font-weight:600; margin:12px 0; } .preview :global(h1) { font-size:1.6em; } .preview :global(h2) { font-size:1.35em; }
+  .preview { flex:1; min-height:0; min-width:0; overflow:auto; padding:12px 16px; line-height:1.7; overflow-wrap:anywhere; }
+  @media (max-width: 760px) { .body-panes.split { grid-template-columns:1fr; grid-template-rows:minmax(0, 1fr) minmax(0, 1fr); } .body-panes.split textarea { border-right:0; border-bottom:1px solid var(--color-border-soft); } }
+  .preview :global(table) { border-collapse:collapse; display:block; overflow:auto; } .preview :global(th), .preview :global(td) { border:1px solid var(--color-border); padding:6px 10px; } .preview :global(ul), .preview :global(ol) { padding-left:24px; } .preview :global(ul) { list-style:disc; } .preview :global(ol) { list-style:decimal; } .preview :global(a) { color:var(--color-accent-text); text-decoration:underline; cursor:pointer; } .preview :global(h1), .preview :global(h2), .preview :global(h3) { font-weight:600; margin:12px 0; } .preview :global(h1) { font-size:1.6em; } .preview :global(h2) { font-size:1.35em; }
   .preview :global(p) { margin:6px 0; } .preview :global(li:has(> input[type='checkbox'])) { list-style:none; margin-left:-20px; }
   .preview :global(pre) { overflow:auto; padding:12px; background:var(--color-panel-2); border-radius:6px; } .preview :global(code) { font-family:var(--font-mono, monospace); } .preview :global(blockquote) { border-left:3px solid var(--color-border); padding-left:12px; color:var(--color-fg-muted); }
   .preview :global(.mermaid-diagram) { margin:8px 0; } .preview :global(.mermaid-svg) { overflow:auto; text-align:center; } .preview :global(.mermaid-svg svg) { max-width:100%; height:auto; }

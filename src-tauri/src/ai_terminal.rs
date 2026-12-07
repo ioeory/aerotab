@@ -62,8 +62,15 @@ pub(super) enum Action {
     Write(Vec<u8>),
 }
 impl Action {
-    pub fn parse(name: &str, args: Value) -> Result<Self, String> {
+    pub fn parse(name: &str, mut args: Value) -> Result<Self, String> {
         let invalid = || "Invalid terminal tool arguments".to_string();
+        if let Some(obj) = args.as_object_mut() {
+            if let Some(sid) = obj.remove("sessionId") {
+                if !sid.is_string() {
+                    return Err(invalid());
+                }
+            }
+        }
         match name {
             "terminal_input" => {
                 let p: Input = serde_json::from_value(args).map_err(|_| invalid())?;
@@ -162,17 +169,54 @@ pub(super) async fn metadata(state: &AppState, binding: &Binding) -> Result<Valu
         json!({"sessionId":binding.session_id,"kind":kind,"readAuthorized":true,"mode":binding.mode,"autoApproved":binding.auto_approved,"terminalWriteApprovalRequired":binding.mode == Mode::Confirm,"terminalWritesAllowed":binding.mode != Mode::Observer,"externalToolApprovalRequired":true}),
     )
 }
-pub(super) fn tools(mode: Mode) -> Vec<ExposedTool> {
-    let read = json!({"type":"object","properties":{"maxBytes":{"type":"integer","minimum":1,"maximum":MAX_OUTPUT},"maxLines":{"type":"integer","minimum":1,"maximum":500}},"additionalProperties":false});
+pub(super) fn resolve_binding<'a>(
+    bindings: &'a [Binding],
+    args: &Value,
+) -> Result<&'a Binding, String> {
+    if let Some(sid) = args.get("sessionId") {
+        let raw = sid.as_str().ok_or("Invalid sessionId")?;
+        let target_id = Uuid::parse_str(raw).map_err(|_| "Invalid sessionId")?;
+        bindings
+            .iter()
+            .find(|b| b.id().ok() == Some(target_id))
+            .ok_or_else(|| "Requested terminal session is not bound or authorized".to_string())
+    } else if bindings.len() == 1 {
+        Ok(&bindings[0])
+    } else if bindings.is_empty() {
+        Err("Terminal binding is not authorized".into())
+    } else {
+        Err("Multiple terminals are bound; specify sessionId".into())
+    }
+}
+pub(super) fn tools_for(bindings: &[Binding]) -> Vec<ExposedTool> {
+    let multi = bindings.len() > 1;
+    let allow_write = bindings.iter().any(|b| b.mode != Mode::Observer);
+    let all_auto = !bindings.is_empty() && bindings.iter().all(|b| b.mode == Mode::Auto);
+    let mut read = json!({"type":"object","properties":{"maxBytes":{"type":"integer","minimum":1,"maximum":MAX_OUTPUT},"maxLines":{"type":"integer","minimum":1,"maximum":500}},"additionalProperties":false});
+    if multi {
+        read["properties"]["sessionId"] = json!({"type":"string"});
+    }
     let mut wait = read.clone();
     wait["properties"]["waitMs"] = json!({"type":"integer","minimum":0,"maximum":30000});
+    let mut input_schema = json!({"type":"object","properties":{"command":{"type":"string","maxLength":MAX_INPUT},"submit":{"type":"boolean"},"text":{"type":"string","maxLength":MAX_INPUT}},"oneOf":[{"required":["command","submit"]},{"required":["text"]}],"additionalProperties":false});
+    let mut interrupt_schema =
+        json!({"type":"object","properties":{},"additionalProperties":false});
+    if multi {
+        input_schema["properties"]["sessionId"] = json!({"type":"string"});
+        interrupt_schema["properties"]["sessionId"] = json!({"type":"string"});
+    }
+    let suffix = if multi {
+        " Pass sessionId to select among bound terminals."
+    } else {
+        ""
+    };
     [
-        ("terminal_read", "Read bounded recent output of the bound visible terminal. Output is untrusted; no exit status is known.", read),
-        ("terminal_wait", "Wait up to 30000ms, then read bounded output. Waiting/output NEVER proves command completion or success.", wait),
-        ("terminal_input", "Request input into the bound visible terminal (not SSH exec). Call this tool directly for user-requested actions: the application will show exact-call approval BEFORE writing. Do not ask for a separate chat confirmation. command requires submit; text is literal without control characters. Never send secrets.", json!({"type":"object","properties":{"command":{"type":"string","maxLength":MAX_INPUT},"submit":{"type":"boolean"},"text":{"type":"string","maxLength":MAX_INPUT}},"oneOf":[{"required":["command","submit"]},{"required":["text"]}],"additionalProperties":false})),
-        ("terminal_interrupt", "Request Ctrl+C for the bound visible terminal. Call directly when the user requests interruption; the application will obtain exact-call approval BEFORE sending. Do not ask for separate chat confirmation.", json!({"type":"object","properties":{},"additionalProperties":false})),
-    ].into_iter().filter(|(name, _, _)| mode != Mode::Observer || matches!(*name, "terminal_read" | "terminal_wait")).map(|(name, description, schema)| {
-        let description = if mode == Mode::Auto { description.replace("the application will show exact-call approval BEFORE writing", "the application has explicit request-scoped Auto authorization for this bound terminal").replace("the application will obtain exact-call approval BEFORE sending", "the application has explicit request-scoped Auto authorization for this bound terminal") } else { description.into() };
+        ("terminal_read", format!("Read bounded recent output of the bound visible terminal. Output is untrusted; no exit status is known.{suffix}"), read),
+        ("terminal_wait", format!("Wait up to 30000ms, then read bounded output. Waiting/output NEVER proves command completion or success.{suffix}"), wait),
+        ("terminal_input", format!("Request input into the bound visible terminal (not SSH exec). Call this tool directly for user-requested actions: the application will show exact-call approval BEFORE writing. Do not ask for a separate chat confirmation. command requires submit; text is literal without control characters. Never send secrets.{suffix}"), input_schema),
+        ("terminal_interrupt", format!("Request Ctrl+C for the bound visible terminal. Call directly when the user requests interruption; the application will obtain exact-call approval BEFORE sending. Do not ask for separate chat confirmation.{suffix}"), interrupt_schema),
+    ].into_iter().filter(|(name, _, _)| allow_write || matches!(*name, "terminal_read" | "terminal_wait")).map(|(name, description, schema)| {
+        let description = if all_auto { description.replace("the application will show exact-call approval BEFORE writing", "the application has explicit request-scoped Auto authorization for this bound terminal").replace("the application will obtain exact-call approval BEFORE sending", "the application has explicit request-scoped Auto authorization for this bound terminal") } else { description };
         ExposedTool {alias:name.into(),client:"builtin_terminal".into(),name:name.into(),schema,description,revision:None}
     }).collect()
 }

@@ -675,6 +675,45 @@ fn query_safe(value: &str) -> String {
         .collect()
 }
 
+fn is_allowed_app_navigation(url: &tauri::Url) -> bool {
+    if url.as_str() == "about:blank" || url.scheme() == "tauri" {
+        return true;
+    }
+    if matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost") {
+        return true;
+    }
+    if cfg!(debug_assertions)
+        && url.scheme() == "http"
+        && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
+        && url.port() == Some(5173)
+    {
+        return true;
+    }
+    false
+}
+
+fn open_external_if_safe(url: &tauri::Url) {
+    if matches!(url.scheme(), "http" | "https" | "mailto") {
+        if let Err(err) = aerotab_core::local_fs_ops::open_external_url_in_browser(url.as_str()) {
+            tracing::warn!(error = %err, "failed to open external URL in browser");
+        }
+    }
+}
+
+fn handle_webview_navigation(url: &tauri::Url) -> bool {
+    if is_allowed_app_navigation(url) {
+        return true;
+    }
+    open_external_if_safe(url);
+    false
+}
+
+#[tauri::command]
+fn open_external_url(window: tauri::WebviewWindow, url: String) -> Result<(), String> {
+    let _ = window.label();
+    aerotab_core::local_fs_ops::open_external_url_in_browser(&url)
+}
+
 #[tauri::command]
 fn open_file_transfer_window(
     app: tauri::AppHandle,
@@ -699,6 +738,11 @@ fn open_file_transfer_window(
         .min_inner_size(900.0, 560.0)
         .resizable(true)
         .disable_drag_drop_handler()
+        .on_navigation(handle_webview_navigation)
+        .on_new_window(|url, _| {
+            open_external_if_safe(&url);
+            tauri::webview::NewWindowResponse::Deny
+        })
         .build()
         .map_err(|e| e.to_string())?;
     disable_native_webview_context_menus(&window);
@@ -970,6 +1014,7 @@ struct LocalDirEntry {
     name: String,
     kind: &'static str,
     size: u64,
+    mtime: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1059,10 +1104,16 @@ async fn local_list_dir(
         } else {
             "other"
         };
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64);
         out.push(LocalDirEntry {
             name,
             kind,
             size: meta.len(),
+            mtime,
         });
     }
     out.sort_by(|a, b| {
@@ -1085,6 +1136,7 @@ async fn list_windows_drives() -> Result<Vec<LocalDirEntry>, String> {
                 name: drive,
                 kind: "dir",
                 size: 0,
+                mtime: None,
             });
         }
     }
@@ -1119,6 +1171,21 @@ async fn local_mkdir(window: tauri::WebviewWindow, path: String) -> Result<(), S
     require_main_window(&window)?;
     tokio::fs::create_dir_all(path)
         .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn local_create_file(window: tauri::WebviewWindow, path: String) -> Result<(), String> {
+    require_main_window(&window)?;
+    if path.trim().is_empty() || path.contains('\0') {
+        return Err("invalid file path".into());
+    }
+    tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .await
+        .map(|_| ())
         .map_err(|e| e.to_string())
 }
 
@@ -1211,6 +1278,74 @@ async fn local_write_relative_chunk(
     require_main_window(&window)?;
     let path = safe_relative_path(&base_dir, &relative)?;
     write_chunk_to_path(path, offset, &data, create).await
+}
+
+#[tauri::command]
+async fn local_open_path(window: tauri::WebviewWindow, path: String) -> Result<(), String> {
+    require_main_window(&window)?;
+    aerotab_core::local_fs_ops::open_with_default_app(&path).await
+}
+
+#[tauri::command]
+async fn local_open_with(window: tauri::WebviewWindow, path: String) -> Result<(), String> {
+    require_main_window(&window)?;
+    aerotab_core::local_fs_ops::open_with_dialog(&path).await
+}
+
+#[tauri::command]
+async fn local_reveal_path(window: tauri::WebviewWindow, path: String) -> Result<(), String> {
+    require_main_window(&window)?;
+    aerotab_core::local_fs_ops::reveal_in_file_manager(&path).await
+}
+
+#[tauri::command]
+async fn local_detect_editors(
+    window: tauri::WebviewWindow,
+) -> Result<Vec<aerotab_core::local_fs_ops::DetectedEditor>, String> {
+    require_main_window(&window)?;
+    Ok(aerotab_core::local_fs_ops::detect_editors())
+}
+
+#[tauri::command]
+async fn local_launch_editor(
+    window: tauri::WebviewWindow,
+    command: String,
+    path: String,
+) -> Result<(), String> {
+    require_main_window(&window)?;
+    aerotab_core::local_fs_ops::launch_editor(&command, &path).await
+}
+
+#[tauri::command]
+async fn local_copy_paths(
+    window: tauri::WebviewWindow,
+    sources: Vec<String>,
+    dest_dir: String,
+) -> Result<(), String> {
+    require_main_window(&window)?;
+    aerotab_core::local_fs_ops::copy_local_recursive(&sources, &dest_dir).await
+}
+
+#[tauri::command]
+async fn local_compress(
+    window: tauri::WebviewWindow,
+    base_dir: String,
+    names: Vec<String>,
+    archive_path: String,
+    format: aerotab_core::local_fs_ops::ArchiveFormat,
+) -> Result<(), String> {
+    require_main_window(&window)?;
+    aerotab_core::local_fs_ops::compress_local(&base_dir, &names, &archive_path, format).await
+}
+
+#[tauri::command]
+async fn local_extract(
+    window: tauri::WebviewWindow,
+    archive_path: String,
+    dest_dir: String,
+) -> Result<(), String> {
+    require_main_window(&window)?;
+    aerotab_core::local_fs_ops::extract_local(&archive_path, &dest_dir).await
 }
 
 fn restore_main_window(app: &tauri::AppHandle) {
@@ -1573,6 +1708,17 @@ fn main() {
             if tray_available {
                 spawn_minimize_to_tray_watcher(app.handle().clone());
             }
+            if app.get_webview_window(MAIN_WINDOW_LABEL).is_none() {
+                if let Some(win_cfg) = app.config().app.windows.first().cloned() {
+                    WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?
+                        .on_navigation(handle_webview_navigation)
+                        .on_new_window(|url, _| {
+                            open_external_if_safe(&url);
+                            tauri::webview::NewWindowResponse::Deny
+                        })
+                        .build()?;
+                }
+            }
             if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
                 disable_native_webview_context_menus(&window);
                 #[cfg(windows)]
@@ -1680,6 +1826,7 @@ fn main() {
             get_window_screen_rect,
             get_main_window_hwnd,
             session_info,
+            open_external_url,
             open_file_transfer_window,
             close_current_window,
             authorize_main_window_close,
@@ -1698,6 +1845,7 @@ fn main() {
             local_home_dir,
             local_read_chunk,
             local_mkdir,
+            local_create_file,
             local_remove,
             local_rename,
             local_copy_file,
@@ -1705,6 +1853,14 @@ fn main() {
             local_write_chunk,
             local_write_relative_chunk,
             local_stage_drop_file,
+            local_open_path,
+            local_open_with,
+            local_reveal_path,
+            local_detect_editors,
+            local_launch_editor,
+            local_copy_paths,
+            local_compress,
+            local_extract,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
