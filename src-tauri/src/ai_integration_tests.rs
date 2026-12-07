@@ -1,5 +1,6 @@
 use super::*;
 use axum::{routing::post, Json, Router};
+#[cfg(unix)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 async fn mock_http(wire: String) -> (String, tokio::task::JoinHandle<()>, Arc<Mutex<Vec<Value>>>) {
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -296,7 +297,8 @@ async fn provider_migration_preserves_global_options_and_legacy_preferences() {
 fn terminal_payloads_are_exact_and_bounded() {
     use terminal::Action;
     for args in [
-        json!({"command":"ls","submit":true,"sessionId":"other"}),
+        json!({"command":"ls","submit":true,"sessionId":123}),
+        json!({"command":"ls","submit":true,"extra":"other"}),
         json!({"command":"a\nb","submit":true}),
         json!({"text":"\u{3}"}),
         json!({"text":"\u{1b}[31m"}),
@@ -305,7 +307,15 @@ fn terminal_payloads_are_exact_and_bounded() {
     ] {
         assert!(Action::parse("terminal_input", args).is_err());
     }
-    assert!(Action::parse("terminal_interrupt", json!({"sessionId":"other"})).is_err());
+    assert!(Action::parse("terminal_interrupt", json!({"sessionId":123})).is_err());
+    assert!(Action::parse("terminal_interrupt", json!({"extra":"other"})).is_err());
+    let bound = [terminal::Binding {
+        session_id: Uuid::from_u128(1).to_string(),
+        read_authorized: true,
+        mode: terminal::Mode::Confirm,
+        auto_approved: false,
+    }];
+    assert!(terminal::resolve_binding(&bound, &json!({"sessionId":"other"})).is_err());
     assert!(Action::parse("terminal_wait", json!({"waitMs":30001})).is_err());
     assert!(Action::parse("terminal_read", json!({"maxBytes":32769})).is_err());
     assert!(Action::parse("terminal_input", json!({"command":"ls","submit":true})).is_ok());

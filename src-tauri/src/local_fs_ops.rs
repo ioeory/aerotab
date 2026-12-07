@@ -76,7 +76,7 @@ pub fn open_external_url_in_browser(url: &str) -> Result<(), String> {
             &format!("Start-Process -FilePath '{escaped}'"),
         ]);
         cmd.spawn().map_err(|e| format!("open browser: {e}"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "macos")]
     {
@@ -84,7 +84,7 @@ pub fn open_external_url_in_browser(url: &str) -> Result<(), String> {
             .arg(safe)
             .spawn()
             .map_err(|e| format!("open browser: {e}"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -113,7 +113,7 @@ pub async fn open_with_default_app(path: &str) -> Result<(), String> {
             &format!("Start-Process -LiteralPath '{escaped}'"),
         ]);
         cmd.spawn().map_err(|e| format!("open default: {e}"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "macos")]
     {
@@ -121,7 +121,7 @@ pub async fn open_with_default_app(path: &str) -> Result<(), String> {
             .arg(path)
             .spawn()
             .map_err(|e| format!("open default: {e}"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -141,7 +141,7 @@ pub async fn open_with_dialog(path: &str) -> Result<(), String> {
         let mut cmd = tokio::process::Command::new("rundll32.exe");
         cmd.args(["shell32.dll,OpenAs_RunDLL", path]);
         cmd.spawn().map_err(|e| format!("open with: {e}"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -162,7 +162,7 @@ pub async fn reveal_in_file_manager(path: &str) -> Result<(), String> {
             cmd.arg(format!("/select,{path}"));
         }
         cmd.spawn().map_err(|e| format!("reveal: {e}"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "macos")]
     {
@@ -172,7 +172,7 @@ pub async fn reveal_in_file_manager(path: &str) -> Result<(), String> {
         }
         cmd.arg(path);
         cmd.spawn().map_err(|e| format!("reveal: {e}"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {

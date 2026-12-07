@@ -310,6 +310,7 @@ mod focus_guard {
     /// 2. `SetFocus(Chrome_WidgetWin_1)` — the Chromium document window that
     ///    actually receives keyboard input. Without step 2 focus can stall on
     ///    the wrapper and typing lands nowhere (verified live on Win11).
+    ///
     /// Once the document window owns focus, WebView2 raises `GotFocus` →
     /// tauri `Focused(true)` → the frontend restore chain runs.
     /// Only called from our posted message, i.e. on the GUI thread and
