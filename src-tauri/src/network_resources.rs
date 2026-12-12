@@ -4,10 +4,14 @@
 //! Profile/Vault deletion must consult `profile_dependents` / `vault_dependents`.
 use crate::ssh::{
     known_hosts::KnownHosts,
-    tunnel::{TunnelKind, TunnelManager, TunnelMeta, TunnelOpenRequest},
+    tunnel::{TunnelManager, TunnelMeta, TunnelOpenRequest},
     SshProfile,
 };
-use serde::{Deserialize, Serialize};
+pub use aerotab_shared::network_resources::{
+    validate_endpoint, validate_name, ForwardingRule, NetworkError, ProxyConfig, ProxyResource,
+    Result,
+};
+use serde::Serialize;
 use std::{
     collections::HashMap,
     path::Path,
@@ -15,132 +19,8 @@ use std::{
 };
 use uuid::Uuid;
 
-type Result<T> = std::result::Result<T, NetworkError>;
-#[derive(Debug, thiserror::Error)]
-pub enum NetworkError {
-    #[error("network storage: {0}")]
-    Storage(String),
-    #[error("invalid network resource: {0}")]
-    Invalid(String),
-    #[error("resource is referenced by: {0}")]
-    Referenced(String),
-}
-impl From<sled::Error> for NetworkError {
-    fn from(e: sled::Error) -> Self {
-        Self::Storage(e.to_string())
-    }
-}
-impl From<serde_json::Error> for NetworkError {
-    fn from(e: serde_json::Error) -> Self {
-        Self::Storage(e.to_string())
-    }
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ProxyConfig {
-    SshJump {
-        profile_id: Uuid,
-    },
-    Socks5 {
-        host: String,
-        port: u16,
-        #[serde(default)]
-        vault_entry_id: Option<String>,
-    },
-    HttpConnect {
-        host: String,
-        port: u16,
-        #[serde(default)]
-        vault_entry_id: Option<String>,
-    },
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProxyResource {
-    pub id: Uuid,
-    pub name: String,
-    pub config: ProxyConfig,
-}
-impl ProxyResource {
-    pub fn validate(&self) -> Result<()> {
-        validate_name(&self.name)?;
-        match &self.config {
-            ProxyConfig::SshJump { .. } => Ok(()),
-            ProxyConfig::Socks5 {
-                host,
-                port,
-                vault_entry_id,
-            }
-            | ProxyConfig::HttpConnect {
-                host,
-                port,
-                vault_entry_id,
-            } => {
-                validate_endpoint(host, *port)?;
-                if vault_entry_id
-                    .as_ref()
-                    .is_some_and(|id| id.trim().is_empty())
-                {
-                    return Err(NetworkError::Invalid("empty Vault reference".into()));
-                }
-                Ok(())
-            }
-        }
-    }
-}
-fn loopback() -> String {
-    "127.0.0.1".into()
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ForwardingRule {
-    pub id: Uuid,
-    pub name: String,
-    pub profile_id: Uuid,
-    pub kind: TunnelKind,
-    #[serde(default = "loopback")]
-    pub bind_host: String,
-    pub bind_port: u16,
-    #[serde(default)]
-    pub target_host: String,
-    #[serde(default)]
-    pub target_port: u16,
-}
-impl ForwardingRule {
-    pub fn validate(&self) -> Result<()> {
-        validate_name(&self.name)?;
-        self.bind_host
-            .parse::<std::net::IpAddr>()
-            .map_err(|_| NetworkError::Invalid("bind_host must be an IP address".into()))?;
-        if self.kind != TunnelKind::Dynamic {
-            validate_endpoint(&self.target_host, self.target_port)?;
-        }
-        Ok(())
-    }
-}
-fn validate_name(name: &str) -> Result<()> {
-    if name.trim().is_empty() || name.len() > 256 {
-        Err(NetworkError::Invalid(
-            "name required (max 256 bytes)".into(),
-        ))
-    } else {
-        Ok(())
-    }
-}
-pub fn validate_endpoint(host: &str, port: u16) -> Result<()> {
-    if host.is_empty()
-        || host.len() > 255
-        || host
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '@' | '[' | ']'))
-        || port == 0
-    {
-        Err(NetworkError::Invalid(
-            "valid host and nonzero port required".into(),
-        ))
-    } else {
-        Ok(())
-    }
+fn sled_err(e: sled::Error) -> NetworkError {
+    NetworkError::Storage(e.to_string())
 }
 #[derive(Clone)]
 pub struct NetworkResourceStore {
@@ -151,17 +31,19 @@ impl NetworkResourceStore {
     /// Pass the application data directory. Never use the settings DB or export via Appearance.
     pub fn open(dir: impl AsRef<Path>) -> Result<Self> {
         Ok(Self {
-            db: crate::sled_snapshot::open_lean(dir.as_ref().join("network-resources.sled"))?,
+            db: crate::sled_snapshot::open_lean(dir.as_ref().join("network-resources.sled"))
+                .map_err(sled_err)?,
             lock: Arc::new(Mutex::new(())),
         })
     }
     fn list<T: serde::de::DeserializeOwned>(&self, tree: &str) -> Result<Vec<T>> {
         self.db
-            .open_tree(tree)?
+            .open_tree(tree)
+            .map_err(sled_err)?
             .iter()
             .map(|v| {
-                let (_, v) = v?;
-                Ok(serde_json::from_slice(&v)?)
+                let (_, v) = v.map_err(sled_err)?;
+                serde_json::from_slice(&v).map_err(|e| NetworkError::Storage(e.to_string()))
             })
             .collect()
     }
@@ -179,9 +61,11 @@ impl NetworkResourceStore {
     }
     fn get<T: serde::de::DeserializeOwned>(&self, tree: &str, id: Uuid) -> Result<Option<T>> {
         self.db
-            .open_tree(tree)?
-            .get(id.as_bytes())?
-            .map(|v| serde_json::from_slice(&v).map_err(Into::into))
+            .open_tree(tree)
+            .map_err(sled_err)?
+            .get(id.as_bytes())
+            .map_err(sled_err)?
+            .map(|v| serde_json::from_slice(&v).map_err(|e| NetworkError::Storage(e.to_string())))
             .transpose()
     }
     fn save<T: Serialize>(&self, tree: &str, id: Uuid, value: &T) -> Result<()> {
@@ -189,9 +73,10 @@ impl NetworkResourceStore {
             .lock
             .lock()
             .map_err(|_| NetworkError::Storage("lock poisoned".into()))?;
-        let tree = self.db.open_tree(tree)?;
-        tree.insert(id.as_bytes(), serde_json::to_vec(value)?)?;
-        tree.flush()?;
+        let tree = self.db.open_tree(tree).map_err(sled_err)?;
+        let bytes = serde_json::to_vec(value).map_err(|e| NetworkError::Storage(e.to_string()))?;
+        tree.insert(id.as_bytes(), bytes).map_err(sled_err)?;
+        tree.flush().map_err(sled_err)?;
         Ok(())
     }
     pub fn save_proxy(&self, proxy: ProxyResource) -> Result<()> {
@@ -211,9 +96,9 @@ impl NetworkResourceStore {
             .lock
             .lock()
             .map_err(|_| NetworkError::Storage("lock poisoned".into()))?;
-        let tree = self.db.open_tree(tree)?;
-        let removed = tree.remove(id.as_bytes())?.is_some();
-        tree.flush()?;
+        let tree = self.db.open_tree(tree).map_err(sled_err)?;
+        let removed = tree.remove(id.as_bytes()).map_err(sled_err)?.is_some();
+        tree.flush().map_err(sled_err)?;
         Ok(removed)
     }
     /// Caller supplies all profile references to this proxy (never names as identities).

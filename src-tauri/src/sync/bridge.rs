@@ -406,7 +406,7 @@ async fn export_connections(profiles: &ProfileStore, engine: &SyncEngine) -> Res
 async fn import_connections(profiles: &ProfileStore, engine: &SyncEngine) -> Result<(), SyncError> {
     for (id, record) in engine.snapshot_group(Group::Connections).await {
         if record.tombstone {
-            profiles.delete(id.0).await.map_err(store_err)?;
+            profiles.delete_synced(id.0).await.map_err(store_err)?;
         }
     }
     for id in engine.list_local(Group::Connections).await {

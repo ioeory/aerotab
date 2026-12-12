@@ -32,8 +32,9 @@ dependencies = [
 
 [[package]]
 name = "aerotab-core"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
+ "aerotab-shared",
  "alacritty_terminal",
  "anyhow",
  "argon2",
@@ -81,6 +82,34 @@ dependencies = [
  "windows 0.58.0",
  "windows-core 0.61.2",
  "windows-sys 0.59.0",
+ "zeroize",
+]
+
+[[package]]
+name = "aerotab-shared"
+version = "0.4.3"
+dependencies = [
+ "argon2",
+ "async-trait",
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "chrono",
+ "futures",
+ "hmac",
+ "quick-xml 0.37.5",
+ "rand 0.8.6",
+ "reqwest 0.12.28",
+ "russh",
+ "russh-keys",
+ "russh-sftp",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
  "zeroize",
 ]
 

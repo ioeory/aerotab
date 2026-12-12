@@ -1,0 +1,3 @@
+-keepattributes Signature,InnerClasses,EnclosingMethod
+-keep class kotlinx.serialization.** { *; }
+-keep class com.aerotab.mobile.nav.** { *; }

@@ -1,0 +1,99 @@
+name: Android Mobile APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/mobile/**'
+      - 'crates/aerotab-shared/**'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'apps/mobile/**'
+      - 'crates/aerotab-shared/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust-mobile:
+    name: Rust Shared & Mobile FFI Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/mobile/rust
+      - name: Format check
+        run: |
+          cargo fmt --all -- --check
+          (cd apps/mobile/rust && cargo fmt --all -- --check)
+      - name: Shared crate tests
+        run: cargo test -p aerotab-shared --locked
+      - name: Mobile FFI clippy & integration tests
+        working-directory: apps/mobile/rust
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+
+  android-debug-apk:
+    name: Build Android Debug APK
+    runs-on: ubuntu-latest
+    needs: rust-mobile
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK 37.1 & NDK
+        run: |
+          ndk=$(sed -n 's/^ndk = "\(.*\)"/\1/p' apps/mobile/gradle/libs.versions.toml)
+          { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-37.1" "ndk;$ndk" > /dev/null
+          test -d "$ANDROID_HOME/platforms/android-37.1" && test -d "$ANDROID_HOME/ndk/$ndk"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/mobile/rust
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests & Debug APK
+        working-directory: apps/mobile
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug -Paerotab.rustProfile=release
+      - name: Verify 16 KB ELF LOAD alignment
+        run: |
+          for abi in arm64-v8a x86_64; do
+            so="apps/mobile/core/build/rust/jniLibs/$abi/libaerotab_mobile_ffi.so"
+            test -f "$so"
+            readelf -l "$so"
+            readelf -l "$so" | awk '/LOAD/ { align = $NF; if (strtonum(align) < 16384) { print "BAD ALIGN:", align; exit 1 } }'
+          done
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AeroTab-android-debug-apk
+          path: apps/mobile/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Upload reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-failure-reports
+          path: apps/mobile/app/build/reports/

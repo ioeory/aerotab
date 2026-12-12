@@ -205,7 +205,9 @@ pub(super) async fn materialize_ssh_profile(
                 _ => {
                     ssh.resolved_proxy = Some(Arc::new(crate::proxy_transport::ResolvedProxy {
                         resource: proxy,
-                        vault: vault.clone(),
+                        vault: vault
+                            .clone()
+                            .map(|v| Arc::new(v) as Arc<dyn crate::vault::VaultLookup>),
                     }))
                 }
             }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AeroTab</string>
+    <string name="nav_hosts">主机</string>
+    <string name="nav_terminal">终端</string>
+    <string name="nav_vault">密码库</string>
+    <string name="nav_settings">设置</string>
+    <string name="service_channel_name">SSH 与隧道会话</string>
+    <string name="service_channel_desc">在后台保持活跃的 SSH 终端、端口转发和 SFTP 传输连接</string>
+    <string name="transfer_channel_name">SFTP 文件传输</string>
+    <string name="action_disconnect_all">全部断开</string>
+</resources>

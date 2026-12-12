@@ -20,6 +20,13 @@ pkg/arch/src/
 pkg/arch/*.pkg.tar.*
 pkg/arch/*.tar.gz
 
+# Android build outputs
+apps/mobile/.gradle/
+apps/mobile/build/
+apps/mobile/app/build/
+apps/mobile/core/build/
+apps/mobile/local.properties
+
 # OS / editor
 .DS_Store
 Thumbs.db

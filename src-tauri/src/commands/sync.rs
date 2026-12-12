@@ -1,4 +1,5 @@
 use super::*;
+use crate::sync::OplogDriverSettingsExt;
 
 #[derive(Debug, Deserialize)]
 struct ConfigureWebDavParams {

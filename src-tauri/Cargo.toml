@@ -23,6 +23,7 @@ path = "src/bin/aerotab-app.rs"
 required-features = ["desktop"]
 
 [dependencies]
+aerotab-shared = { path = "../crates/aerotab-shared", features = ["system-agent"] }
 tokio = { workspace = true }
 futures = { workspace = true }
 serde = { workspace = true }

@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = ["crates/aerotab-mobile-ffi", "crates/uniffi-bindgen"]
+
+[workspace.package]
+version = "0.4.3"
+edition = "2021"
+license = "MIT"
+rust-version = "1.77"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = "z"
+strip = true
+panic = "unwind"
+
+[profile.release.package.argon2]
+opt-level = 3
+[profile.release.package.chacha20poly1305]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3
+
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.chacha20poly1305]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3

@@ -16,6 +16,49 @@ const SCOPE: &str = "https://www.googleapis.com/auth/drive.appdata";
 #[allow(clippy::items_after_test_module)]
 mod tests {
     use super::*;
+    async fn test_http_server(
+        responses: Vec<(u16, String)>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for (status, body) in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                loop {
+                    let mut buf = [0; 4096];
+                    let n = socket.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buf[..n]);
+                    if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&request[..end]);
+                        let size = headers
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|n| n.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= end + 4 + size {
+                            break;
+                        }
+                    }
+                }
+                requests.push(String::from_utf8_lossy(&request).into_owned());
+                let response = format!(
+                    "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+            requests
+        });
+        (address, task)
+    }
     #[tokio::test]
     async fn callback_ignores_wrong_state_and_exchanges_pkce_only_after_valid_loopback() {
         let flow = Pending::start("mock-client".into()).await.unwrap();
@@ -29,7 +72,7 @@ mod tests {
             URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
         );
         assert_eq!(query["scope"], SCOPE);
-        let (endpoint, server) = cloud::test_http::server(vec![(
+        let (endpoint, server) = test_http_server(vec![(
             200,
             r#"{"access_token":"mock-access","refresh_token":"mock-refresh","expires_in":3600}"#
                 .into(),
@@ -94,7 +137,7 @@ mod tests {
     }
     #[tokio::test]
     async fn refresh_uses_refresh_grant_and_never_requires_desktop_secret() {
-        let (endpoint, server) = cloud::test_http::server(vec![(
+        let (endpoint, server) = test_http_server(vec![(
             200,
             r#"{"access_token":"new-access","expires_in":3600}"#.into(),
         )])

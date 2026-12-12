@@ -14,74 +14,18 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
-use thiserror::Error;
+use async_trait::async_trait;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 use zeroize::Zeroize;
 
-use crate::sync::crypto::{decrypt, encrypt, CryptoError, KdfParams};
+use crate::sync::crypto::{decrypt, encrypt, KdfParams};
+pub use aerotab_shared::vault::{
+    EntryKind, VaultEntry, VaultEntryMeta, VaultError, VaultLookup, VERIFIER_KEY, VERIFIER_PAYLOAD,
+};
 
-const VERIFIER_KEY: &str = "__verifier";
-const VERIFIER_PAYLOAD: &[u8] = b"aerotab-vault-v1";
-
-#[derive(Debug, Error)]
-pub enum VaultError {
-    #[error("sled error: {0}")]
-    Sled(#[from] sled::Error),
-    #[error("json error: {0}")]
-    Json(#[from] serde_json::Error),
-    #[error("crypto error: {0}")]
-    Crypto(#[from] CryptoError),
-    #[error("vault is locked")]
-    Locked,
-    #[error("entry not found: {0}")]
-    NotFound(String),
-    #[error("incorrect master password")]
-    BadPassword,
-    #[error("vault already initialized — use unlock")]
-    AlreadyInitialized,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum EntryKind {
-    Password,
-    Note,
-    Token,
-    Key,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct VaultEntry {
-    pub id: String,
-    pub label: String,
-    pub kind: EntryKind,
-    #[serde(default)]
-    pub username: Option<String>,
-    /// Secret value (password / token / private key text / free-form note).
-    pub secret: String,
-}
-
-/// Public summary returned to the UI (omits the secret).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VaultEntryMeta {
-    pub id: String,
-    pub label: String,
-    pub kind: EntryKind,
-    #[serde(default)]
-    pub username: Option<String>,
-}
-
-impl From<&VaultEntry> for VaultEntryMeta {
-    fn from(e: &VaultEntry) -> Self {
-        Self {
-            id: e.id.clone(),
-            label: e.label.clone(),
-            kind: e.kind.clone(),
-            username: e.username.clone(),
-        }
-    }
+fn sled_err(e: sled::Error) -> VaultError {
+    VaultError::Storage(e.to_string())
 }
 
 #[derive(Clone)]
@@ -104,13 +48,13 @@ impl VaultStore {
 
     pub fn open_with_params(dir: impl AsRef<Path>, params: KdfParams) -> Result<Self, VaultError> {
         let dir = dir.as_ref();
-        std::fs::create_dir_all(dir).map_err(sled::Error::Io)?;
-        let db = crate::sled_snapshot::open_lean(dir.join("vault.sled"))?;
-        let tree = db.open_tree("vault")?;
+        std::fs::create_dir_all(dir).map_err(|e| sled_err(sled::Error::Io(e)))?;
+        let db = crate::sled_snapshot::open_lean(dir.join("vault.sled")).map_err(sled_err)?;
+        let tree = db.open_tree("vault").map_err(sled_err)?;
         Ok(Self {
             inner: Arc::new(Inner {
                 tree,
-                deletions: db.open_tree("vault_deletions")?,
+                deletions: db.open_tree("vault_deletions").map_err(sled_err)?,
                 secret: RwLock::new(None),
                 params,
             }),
@@ -118,7 +62,7 @@ impl VaultStore {
     }
 
     pub fn is_initialized(&self) -> Result<bool, VaultError> {
-        Ok(self.inner.tree.contains_key(VERIFIER_KEY)?)
+        self.inner.tree.contains_key(VERIFIER_KEY).map_err(sled_err)
     }
 
     pub async fn is_unlocked(&self) -> bool {
@@ -132,8 +76,11 @@ impl VaultStore {
             return Err(VaultError::AlreadyInitialized);
         }
         let envelope = encrypt(password, VERIFIER_PAYLOAD, self.inner.params)?;
-        self.inner.tree.insert(VERIFIER_KEY, envelope)?;
-        self.inner.tree.flush()?;
+        self.inner
+            .tree
+            .insert(VERIFIER_KEY, envelope)
+            .map_err(sled_err)?;
+        self.inner.tree.flush().map_err(sled_err)?;
         *self.inner.secret.write().await = Some(password.to_vec());
         Ok(())
     }
@@ -144,7 +91,8 @@ impl VaultStore {
         let envelope = self
             .inner
             .tree
-            .get(VERIFIER_KEY)?
+            .get(VERIFIER_KEY)
+            .map_err(sled_err)?
             .ok_or(VaultError::Locked)?;
         let pt =
             decrypt(password, &envelope, self.inner.params).map_err(|_| VaultError::BadPassword)?;
@@ -167,7 +115,7 @@ impl VaultStore {
         let secret = self.read_secret().await?;
         let mut out = Vec::new();
         for kv in self.inner.tree.iter() {
-            let (k, v) = kv?;
+            let (k, v) = kv.map_err(sled_err)?;
             if k.as_ref() == VERIFIER_KEY.as_bytes() {
                 continue;
             }
@@ -184,7 +132,8 @@ impl VaultStore {
         let raw = self
             .inner
             .tree
-            .get(id)?
+            .get(id)
+            .map_err(sled_err)?
             .ok_or_else(|| VaultError::NotFound(id.to_string()))?;
         let pt = decrypt(&secret, &raw, self.inner.params)?;
         let entry: VaultEntry = serde_json::from_slice(&pt)?;
@@ -199,21 +148,27 @@ impl VaultStore {
         }
         let json = serde_json::to_vec(&entry)?;
         let envelope = encrypt(&secret, &json, self.inner.params)?;
-        self.inner.tree.insert(entry.id.as_bytes(), envelope)?;
-        self.inner.deletions.remove(entry.id.as_bytes())?;
-        self.inner.deletions.flush()?;
-        self.inner.tree.flush()?;
+        self.inner
+            .tree
+            .insert(entry.id.as_bytes(), envelope)
+            .map_err(sled_err)?;
+        self.inner
+            .deletions
+            .remove(entry.id.as_bytes())
+            .map_err(sled_err)?;
+        self.inner.deletions.flush().map_err(sled_err)?;
+        self.inner.tree.flush().map_err(sled_err)?;
         Ok(entry)
     }
 
     pub async fn remove(&self, id: &str) -> Result<bool, VaultError> {
         let _ = self.read_secret().await?; // require unlock
-        let prev = self.inner.tree.remove(id)?;
+        let prev = self.inner.tree.remove(id).map_err(sled_err)?;
         if prev.is_some() {
-            self.inner.deletions.insert(id, &[])?;
-            self.inner.deletions.flush()?;
+            self.inner.deletions.insert(id, &[]).map_err(sled_err)?;
+            self.inner.deletions.flush().map_err(sled_err)?;
         }
-        self.inner.tree.flush()?;
+        self.inner.tree.flush().map_err(sled_err)?;
         Ok(prev.is_some())
     }
 
@@ -222,7 +177,7 @@ impl VaultStore {
             .deletions
             .iter()
             .map(|item| {
-                let (key, _) = item?;
+                let (key, _) = item.map_err(sled_err)?;
                 Ok(String::from_utf8_lossy(&key).into_owned())
             })
             .collect()
@@ -234,12 +189,12 @@ impl VaultStore {
         self.unlock(old).await?;
         // re-write every entry
         for kv in self.inner.tree.iter() {
-            let (k, v) = kv?;
+            let (k, v) = kv.map_err(sled_err)?;
             let pt = decrypt(old, &v, self.inner.params)?;
             let envelope = encrypt(new, &pt, self.inner.params)?;
-            self.inner.tree.insert(k, envelope)?;
+            self.inner.tree.insert(k, envelope).map_err(sled_err)?;
         }
-        self.inner.tree.flush()?;
+        self.inner.tree.flush().map_err(sled_err)?;
         *self.inner.secret.write().await = Some(new.to_vec());
         Ok(())
     }
@@ -249,6 +204,17 @@ impl VaultStore {
             Some(s) => Ok(s),
             None => Err(VaultError::Locked),
         }
+    }
+}
+
+#[async_trait]
+impl VaultLookup for VaultStore {
+    async fn is_unlocked(&self) -> bool {
+        self.is_unlocked().await
+    }
+
+    async fn get_entry(&self, id: &str) -> Result<VaultEntry, VaultError> {
+        self.get(id).await
     }
 }
 

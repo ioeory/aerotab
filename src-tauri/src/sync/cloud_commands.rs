@@ -3,13 +3,14 @@ use super::*;
 use crate::sync::{
     backends::{
         cloud::CloudRecords,
-        drive::DriveBackend,
+        drive::open_drive_backend,
         s3::{S3Backend, S3Config, S3Credentials},
     },
     blob::BlobStore,
     crypto::KdfParams,
     engine::SyncEngine,
     oplog::OplogDriver,
+    OplogDriverSettingsExt,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -62,7 +63,7 @@ async fn factory(kind: &str, params: &Value) -> Result<(Arc<dyn BlobStore>, Stri
         );
         Ok((
             Arc::new(
-                DriveBackend::new(config.client_id, config.prefix)
+                open_drive_backend(config.client_id, config.prefix)
                     .await
                     .map_err(|e| invalid_params(e.to_string()))?,
             ),
