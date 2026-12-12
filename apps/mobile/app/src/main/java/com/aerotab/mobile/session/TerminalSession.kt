@@ -148,7 +148,10 @@ class TerminalSession(
         val old = rustSession
         rustSession = null
         scope.launch {
-            runCatching { old?.close() }
+            runCatching {
+                old?.disconnect()
+                old?.close()
+            }
             start()
         }
     }
@@ -159,7 +162,10 @@ class TerminalSession(
         val s = rustSession
         rustSession = null
         scope.launch {
-            runCatching { s?.close() }
+            runCatching {
+                s?.disconnect()
+                s?.close()
+            }
         }.invokeOnCompletion {
             scope.cancel()
         }

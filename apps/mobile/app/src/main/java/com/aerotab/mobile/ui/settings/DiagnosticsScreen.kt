@@ -1,5 +1,7 @@
 package com.aerotab.mobile.ui.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,8 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.aerotab.mobile.data.AppGraph
@@ -46,7 +47,7 @@ fun DiagnosticsScreen(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var rows by remember { mutableStateOf<List<DiagnosticEntry>>(emptyList()) }
 
     suspend fun reload() {
@@ -67,7 +68,8 @@ fun DiagnosticsScreen(
                 actions = {
                     IconButton(onClick = {
                         val dump = rows.joinToString("\n") { "[${it.timestampMs}] ${it.source}/${it.code}: ${it.message}" }
-                        clipboard.setText(AnnotatedString(dump))
+                        context.getSystemService(ClipboardManager::class.java)
+                            ?.setPrimaryClip(ClipData.newPlainText("AeroTab Diagnostics", dump))
                     }) {
                         Icon(Icons.Default.ContentCopy, contentDescription = "Copy")
                     }

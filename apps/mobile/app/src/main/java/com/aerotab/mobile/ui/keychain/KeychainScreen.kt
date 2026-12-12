@@ -1,5 +1,10 @@
 package com.aerotab.mobile.ui.keychain
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,8 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.aerotab.mobile.data.AppGraph
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +62,7 @@ fun KeychainScreen(
     onImportKey: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var entries by remember { mutableStateOf<List<VaultEntryMetaRecord>>(emptyList()) }
     var revealed by remember { mutableStateOf<VaultEntryDetail?>(null) }
 
@@ -163,7 +167,14 @@ fun KeychainScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    clipboard.setText(AnnotatedString(detail.secret))
+                    val clip = ClipData.newPlainText("AeroTab Secret", detail.secret).apply {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            description.extras = PersistableBundle().apply {
+                                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                            }
+                        }
+                    }
+                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
                     revealed = null
                 }) {
                     Icon(Icons.Default.ContentCopy, contentDescription = null)

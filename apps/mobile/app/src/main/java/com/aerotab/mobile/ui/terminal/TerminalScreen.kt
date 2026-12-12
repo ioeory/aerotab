@@ -1,5 +1,6 @@
 package com.aerotab.mobile.ui.terminal
 
+import android.content.ClipboardManager
 import android.graphics.Typeface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,7 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,7 +62,7 @@ fun TerminalScreen(
     val activeId by graph.sessions.activeSessionId.collectAsStateWithLifecycle()
     val activePrompt by graph.sessions.promptBroker.activePrompt.collectAsStateWithLifecycle()
     val activeSession = sessions.firstOrNull { it.id == activeId } ?: sessions.lastOrNull()
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var showSnippets by remember { mutableStateOf(false) }
 
     if (activeSession == null) {
@@ -195,7 +196,9 @@ fun TerminalScreen(
             modifiers = modifiers,
             theme = theme,
             onPaste = {
-                clipboard.getText()?.text?.let { text ->
+                val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+                val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+                if (!text.isNullOrEmpty()) {
                     activeSession.sendText(text)
                 }
             },

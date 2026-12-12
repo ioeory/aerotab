@@ -298,7 +298,7 @@ impl MobileSftpSession {
         })
     }
 
-    pub fn close(&self) {
+    pub fn disconnect(&self) {
         let sftp = self.sftp.clone();
         let transfers = self.transfers.clone();
         self.runtime.block_on(async move {

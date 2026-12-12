@@ -1087,7 +1087,7 @@ fn in_process_russh_shell_sftp_and_forward_and_redaction() {
     let captured = String::from_utf8_lossy(&out_buf.lock().unwrap()).to_string();
     assert!(captured.contains("WELCOME"));
     assert!(captured.contains("hello-mobile"));
-    sess.close();
+    sess.disconnect();
 
     // Known host pin exists now: connecting to same port does NOT prompt HostKeyCallback again!
     assert_eq!(core.list_known_hosts().unwrap().len(), 1);
@@ -1130,7 +1130,7 @@ fn in_process_russh_shell_sftp_and_forward_and_redaction() {
         1,
         "already pinned -> no reprompt"
     );
-    key_sess.close();
+    key_sess.disconnect();
 
     // Verify mismatch prompt on pinned host if key changes (inject pin for alt_port then connect -> existing_key_b64 is Some -> rejected).
     let alt_prof = core
@@ -1236,7 +1236,7 @@ fn in_process_russh_shell_sftp_and_forward_and_redaction() {
         .unwrap();
     assert_eq!(down_bytes, 4096);
     assert_eq!(std::fs::read(&down_dst).unwrap(), payload);
-    sftp.close();
+    sftp.disconnect();
 
     // ---- Port Forwarding (-L) ----
     let rule = core

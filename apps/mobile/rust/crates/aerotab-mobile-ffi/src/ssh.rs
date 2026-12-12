@@ -149,7 +149,7 @@ impl MobileSshSession {
         })
     }
 
-    pub fn close(&self) {
+    pub fn disconnect(&self) {
         self.alive.store(false, Ordering::SeqCst);
         let shell = self.shell.clone();
         self.runtime.block_on(async move {

@@ -52,6 +52,7 @@ class FileSession(
         _busy.value = true
         _error.value = null
         runCatching {
+            session?.disconnect()
             session?.close()
             val s = core.openSftp(profileId, promptBroker.asHostKeyCallback())
             session = s
@@ -205,6 +206,7 @@ class FileSession(
     }
 
     fun close() {
+        session?.disconnect()
         session?.close()
         session = null
     }
