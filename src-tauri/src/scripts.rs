@@ -119,7 +119,9 @@ pub struct ScriptsStore {
 }
 impl ScriptsStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, String> {
-        Self::from_db(sled::open(path).map_err(|_| "scripts database unavailable")?)
+        Self::from_db(
+            crate::sled_snapshot::open_lean(path).map_err(|_| "scripts database unavailable")?,
+        )
     }
     pub fn temporary() -> Result<Self, String> {
         Self::from_db(

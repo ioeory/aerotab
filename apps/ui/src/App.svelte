@@ -36,6 +36,7 @@
   import ImportConnectionsWizard from './components/ImportConnectionsWizard.svelte';
   import SettingsLayout from './components/settings/SettingsLayout.svelte';
   import CommandPalette, { type Action } from './components/CommandPalette.svelte';
+  import { parseQuickConnectAddress } from './lib/quickConnect';
   import ProfileSelector, { type PickerItem } from './components/ProfileSelector.svelte';
   import { selectClient, uuidv4 } from './lib/rpc';
   import { tabs, type PaneNode, type SplitDir, type SplitSide, type Tab } from './lib/tabs.svelte';
@@ -1720,7 +1721,9 @@
   // ~/.ssh/config entry, or quick-connect address).
   async function onPickerItem(item: PickerItem) {
     if (pickerConnecting) return;
-    pickerOpen = false;
+    if (item.kind !== 'address') {
+      pickerOpen = false;
+    }
     if (item.kind === 'profile') {
       await connectProfile(item.profile);
       return;
@@ -1763,22 +1766,46 @@
       return;
     }
     if (item.kind === 'address') {
-      // Quick-connect: parse `[user@]host[:port]`.
-      const m = /^(?:([^@\s]+)@)?([^:\s]+)(?::(\d+))?$/.exec(item.address.trim());
-      if (!m) { onError(`bad address: ${item.address}`); return; }
-      const user = m[1];
-      const host = m[2] ?? '';
-      const port = m[3] ? Number(m[3]) : 22;
-      if (!host) { onError(`bad address: ${item.address}`); return; }
-      const sshProfile: SshProfileSpec = { host, port, user: user ?? 'root', auth: 'Agent', jump_via: [] };
+      const parsed = item.spec ? null : parseQuickConnectAddress(item.address);
+      const sshProfile: SshProfileSpec | null = item.spec
+        ?? (parsed ? { host: parsed.host, port: parsed.port, user: parsed.user, auth: 'Agent', jump_via: [] } : null);
+      if (!sshProfile) {
+        if (!item.spec) pickerOpen = false;
+        onError(`bad address: ${item.address}`);
+        return;
+      }
+      const title = item.address || sshProfile.host;
+      pickerConnecting = true;
       try {
-        const meta = await rpc.call<{ id: string; kind: string; title: string }>(
-          'session.openSsh',
-          { title: host, profile: sshProfile },
-        );
-        tabs.add({ id: meta.id, kind: meta.kind, title: meta.title, sshProfile });
-        recordRestore(meta.id, { kind: 'ssh', title: host, profile: sshProfile as unknown as Record<string, unknown> });
-      } catch (e) { onError(`quick-connect ${sshSpecEndpointLabel(sshProfile)}: ${(e as Error).message}`); }
+        if (item.saveAsProfile) {
+          const saved: StoredProfile = {
+            id: uuidv4(),
+            name: title,
+            kind: 'ssh',
+            ssh: sshProfile,
+          };
+          await getProfileCatalog(rpc).upsert(saved);
+          pickerOpen = false;
+          workspacePage = 'sessions';
+          await connectProfile(saved);
+        } else {
+          const meta = await rpc.call<{ id: string; kind: string; title: string }>(
+            'session.openSsh',
+            { title, profile: sshProfile },
+          );
+          workspacePage = 'sessions';
+          tabs.add({ id: meta.id, kind: meta.kind, title: meta.title, sshProfile });
+          recordRestore(meta.id, { kind: 'ssh', title, profile: sshProfile as unknown as Record<string, unknown> });
+          pickerOpen = false;
+          requestAnimationFrame(() => focusActivePane());
+        }
+      } catch (e) {
+        if (item.spec) throw e;
+        pickerOpen = false;
+        onError(`quick-connect ${sshSpecEndpointLabel(sshProfile)}: ${(e as Error).message}`);
+      } finally {
+        pickerConnecting = false;
+      }
     }
   }
 

@@ -5,6 +5,18 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+const SLED_CACHE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Open a sled database tuned for small desktop config/metadata stores (2 MiB cache, LowSpace)
+/// instead of sled's 1 GiB HighThroughput default.
+pub fn open_lean(path: impl AsRef<Path>) -> sled::Result<sled::Db> {
+    sled::Config::new()
+        .path(path)
+        .cache_capacity(SLED_CACHE_BYTES)
+        .mode(sled::Mode::LowSpace)
+        .open()
+}
+
 fn copy_entry(src: &Path, dest: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(src)?;
     if meta.is_dir() {
@@ -42,4 +54,24 @@ pub fn temp_snapshot(src: &Path, label: &str) -> io::Result<PathBuf> {
         fs::create_dir_all(&dest)?;
     }
     Ok(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::open_lean;
+
+    #[test]
+    fn open_lean_persists_entries() {
+        let dir = std::env::temp_dir().join(format!("aerotab-lean-{}", uuid::Uuid::new_v4()));
+        {
+            let db = open_lean(&dir).expect("open lean");
+            db.insert("k", "v").expect("insert");
+            db.flush().expect("flush");
+        }
+        {
+            let db = open_lean(&dir).expect("reopen lean");
+            assert_eq!(db.get("k").expect("get").as_deref(), Some(b"v".as_slice()));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

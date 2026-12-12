@@ -43,6 +43,81 @@ pub struct FetchOutcome {
     pub discarded_local_batches: bool,
 }
 
+pub const AUTO_SQUASH_COMMIT_THRESHOLD: usize = 30;
+
+/// Resolves the managed local Git cache directory when the user leaves it blank.
+pub fn default_git_repo_path(remote_url: Option<&str>, branch: &str) -> PathBuf {
+    let base = crate::mcp::discovery::data_dir()
+        .unwrap_or_else(|| std::env::temp_dir().join("aerotab"))
+        .join("sync-git-repo");
+    let trimmed = remote_url.map(str::trim).filter(|s| !s.is_empty());
+    let subdir = match trimmed {
+        Some(url) => {
+            let key = format!("{url}#{branch}");
+            let hex = Uuid::new_v5(&Uuid::NAMESPACE_URL, key.as_bytes())
+                .simple()
+                .to_string();
+            hex[..8].to_string()
+        }
+        None => "default".to_string(),
+    };
+    base.join(subdir)
+}
+
+pub(crate) fn parse_commit_generation(message: &str) -> Option<usize> {
+    let trimmed = message.trim_end();
+    let rest = trimmed.strip_suffix(']')?;
+    let start = rest.rfind("[#")?;
+    let digits = &rest[start + 2..];
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<usize>().ok().filter(|n| *n > 0)
+}
+
+pub(crate) fn format_cycle_message(base: &str, next_gen: usize) -> String {
+    if parse_commit_generation(base).is_some() {
+        base.to_string()
+    } else {
+        format!("{} [#{next_gen}]", base.trim_end())
+    }
+}
+
+fn supports_shallow_url(url: &str) -> bool {
+    let u = url.trim();
+    if u.is_empty() || u.starts_with("file://") || u.starts_with('/') {
+        return false;
+    }
+    if u.starts_with("https://")
+        || u.starts_with("http://")
+        || u.starts_with("ssh://")
+        || u.starts_with("git://")
+    {
+        return true;
+    }
+    // SCP-style `user@host:path` (exclude Windows drive letters like `C:\...`).
+    match (u.find('@'), u.find(':')) {
+        (Some(at), Some(colon)) => {
+            colon > at + 1 && !u[..at].contains('/') && !u[..colon].contains('/')
+        }
+        _ => false,
+    }
+}
+
+fn is_shallow_unsupported_err(err: &SyncError) -> bool {
+    match err {
+        SyncError::Transport(msg) => {
+            let lower = msg.to_ascii_lowercase();
+            lower.contains("shallow")
+                && (lower.contains("not support")
+                    || lower.contains("unsupported")
+                    || lower.contains("dumb")
+                    || lower.contains("unrecognized"))
+        }
+        _ => false,
+    }
+}
+
 #[derive(Debug, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CapacityStats {
@@ -54,6 +129,7 @@ pub struct CapacityStats {
     pub snapshot_bytes: u64,
     pub snapshot_files: usize,
     pub commits: usize,
+    pub auto_squash_threshold: usize,
     pub branch: Option<String>,
     pub head_oid: Option<String>,
     pub history_rewrite_allowed: bool,
@@ -240,7 +316,8 @@ impl GitBackend {
             }
             stats.git_bytes = size(repo.path())?;
             stats.total_bytes = stats.worktree_bytes + stats.git_bytes;
-            stats.commits = me.commit_count()?;
+            stats.commits = me.effective_commit_count()?;
+            stats.auto_squash_threshold = AUTO_SQUASH_COMMIT_THRESHOLD;
             stats.head_oid = repo
                 .head()
                 .ok()
@@ -257,7 +334,7 @@ impl GitBackend {
         .map_err(|e| SyncError::Transport(format!("join: {e}")))?
     }
 
-    /// Count commits reachable from HEAD (best-effort; `None` on empty repo).
+    /// Count commits reachable from HEAD (best-effort; `0` on empty repo).
     pub fn commit_count(&self) -> Result<usize, SyncError> {
         let repo = Repository::open(&self.inner.repo_path).map_err(git_err)?;
         let Ok(head) = repo.head() else {
@@ -269,6 +346,48 @@ impl GitBackend {
         let mut walk = repo.revwalk().map_err(git_err)?;
         walk.push(oid).map_err(git_err)?;
         Ok(walk.count())
+    }
+
+    /// Logical commit depth across shallow clones: uses the max of local
+    /// revwalk count and the `[#n]` generation marker on HEAD.
+    pub fn effective_commit_count(&self) -> Result<usize, SyncError> {
+        let local = self.commit_count()?;
+        let repo = Repository::open(&self.inner.repo_path).map_err(git_err)?;
+        let parsed = repo
+            .head()
+            .ok()
+            .and_then(|h| h.peel_to_commit().ok())
+            .and_then(|c| c.message().and_then(parse_commit_generation))
+            .unwrap_or(0);
+        Ok(local.max(parsed))
+    }
+
+    /// Automatically squashes history to a single orphan commit on dedicated
+    /// `aerotab-sync` branches once logical commit depth reaches threshold.
+    pub async fn maybe_auto_squash(&self) -> Result<bool, SyncError> {
+        self.maybe_auto_squash_with_threshold(AUTO_SQUASH_COMMIT_THRESHOLD)
+            .await
+    }
+
+    pub async fn maybe_auto_squash_with_threshold(
+        &self,
+        threshold: usize,
+    ) -> Result<bool, SyncError> {
+        let Some(cfg) = &self.inner.remote else {
+            return Ok(false);
+        };
+        if cfg.branch != "aerotab-sync" && !cfg.branch.starts_with("aerotab-sync/") {
+            return Ok(false);
+        }
+        if self.has_pending() {
+            return Ok(false);
+        }
+        if self.effective_commit_count()? < threshold.max(1) {
+            return Ok(false);
+        }
+        self.squash_orphan("sync: auto history compaction [#1]")
+            .await?;
+        Ok(true)
     }
 
     /// Replace history with a single orphan commit that preserves the current
@@ -352,9 +471,10 @@ impl GitBackend {
         let tree_oid = index.write_tree().map_err(git_err)?;
         let tree = repo.find_tree(tree_oid).map_err(git_err)?;
         let sig = self.signature()?;
+        let commit_msg = format_cycle_message(message, 1);
         // Orphan: no parents.
         let oid = repo
-            .commit(None, &sig, &sig, message, &tree, &[])
+            .commit(None, &sig, &sig, &commit_msg, &tree, &[])
             .map_err(git_err)?;
         let branch = self
             .inner
@@ -387,20 +507,20 @@ impl GitBackend {
         std::fs::remove_file(&pending_path).map_err(io_err)?;
         repo.reference(&tracking, oid, true, "history rewrite acknowledged")
             .map_err(git_err)?;
+        // Drop stale shallow boundary so old shallow roots do not pin unreachable objects.
+        let _ = std::fs::remove_file(repo.path().join("shallow"));
         // Local history storage is reclaimed explicitly, only after push
-        // acknowledgement. Never run GC against the remote server.
-        run_git(
-            &self.inner.repo_path,
-            &RemoteAuth::default(),
-            None,
-            &["reflog", "expire", "--expire=now", "--all"],
-        )?;
-        run_git(
-            &self.inner.repo_path,
-            &RemoteAuth::default(),
-            None,
-            &["gc", "--prune=now"],
-        )
+        // acknowledgement. Missing git CLI is non-fatal since remote already holds the squash.
+        for args in [
+            ["reflog", "expire", "--expire=now", "--all"].as_slice(),
+            ["gc", "--prune=now"].as_slice(),
+        ] {
+            if let Err(err) = run_git(&self.inner.repo_path, &RemoteAuth::default(), None, args) {
+                tracing::warn!(error = %err, "git local gc after squash skipped");
+                break;
+            }
+        }
+        Ok(())
     }
 
     fn remote_tip(&self, cfg: &RemoteConfig) -> Result<Option<git2::Oid>, SyncError> {
@@ -607,15 +727,20 @@ impl GitBackend {
         let tree_oid = index.write_tree().map_err(git_err)?;
         let tree = repo.find_tree(tree_oid).map_err(git_err)?;
         let sig = self.signature()?;
-        let parents = match repo.head() {
+        let (parents, next_gen) = match repo.head() {
             Ok(head) => {
                 let parent = head.peel_to_commit().map_err(git_err)?;
-                vec![parent]
+                let prev_gen = parent
+                    .message()
+                    .and_then(parse_commit_generation)
+                    .unwrap_or_else(|| self.commit_count().unwrap_or(1));
+                (vec![parent], prev_gen + 1)
             }
-            Err(_) => vec![],
+            Err(_) => (vec![], 1),
         };
         let parent_refs: Vec<&git2::Commit> = parents.iter().collect();
-        repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &parent_refs)
+        let tagged = format_cycle_message(message, next_gen);
+        repo.commit(Some("HEAD"), &sig, &sig, &tagged, &tree, &parent_refs)
             .map_err(git_err)?;
         Ok(())
     }
@@ -668,6 +793,12 @@ impl GitBackend {
         };
         self.recover_pending_rewrite(&remote_cfg)?;
         let repo = Repository::open(&self.inner.repo_path).map_err(git_err)?;
+        let remote_ref = format!("refs/remotes/{}/{}", remote_cfg.name, remote_cfg.branch);
+        let prev_remote_tip = repo
+            .find_reference(&remote_ref)
+            .ok()
+            .and_then(|r| r.target());
+        let local_head = repo.head().ok().and_then(|h| h.target());
         let refspec = format!(
             "+refs/heads/{branch}:refs/remotes/{name}/{branch}",
             branch = remote_cfg.branch,
@@ -676,7 +807,6 @@ impl GitBackend {
         self.fetch_remote_refs(&remote_cfg, &refspec)?;
 
         // Fast-forward HEAD if possible.
-        let remote_ref = format!("refs/remotes/{}/{}", remote_cfg.name, remote_cfg.branch);
         let fetch_head = match repo.find_reference(&remote_ref) {
             Ok(r) => r,
             Err(_) => return Ok(FetchOutcome::default()),
@@ -707,12 +837,13 @@ impl GitBackend {
                 discarded_local_batches: false,
             });
         }
-        // Both sides have unique commits. Git is only the transport layer — reset the
-        // working tree to the remote tip and let SyncEngine merge records (VV) from
-        // local sled/memory, then push a linear history on the next commit.
+        // Both sides differ or shallow fetch truncated common ancestor. Reset working tree
+        // to remote tip; only flag discarded_local_batches when local HEAD had unpushed commits.
+        let had_local_unpushed = local_head.is_some() && local_head != prev_remote_tip;
         tracing::info!(
             branch = %remote_cfg.branch,
-            "git fetch: diverged history; aligning branch to remote before record merge"
+            had_local_unpushed,
+            "git fetch: aligning branch to remote before record merge"
         );
         let n = checkout_branch_to_commit(
             &repo,
@@ -724,12 +855,12 @@ impl GitBackend {
             let count = count_commits_between(&repo, old, fetch_commit.id()).unwrap_or(0);
             return Ok(FetchOutcome {
                 commits_applied: count.max(n),
-                discarded_local_batches: true,
+                discarded_local_batches: had_local_unpushed,
             });
         }
         Ok(FetchOutcome {
             commits_applied: n.max(1),
-            discarded_local_batches: true,
+            discarded_local_batches: had_local_unpushed,
         })
     }
 
@@ -739,42 +870,68 @@ impl GitBackend {
         };
         self.recover_pending_rewrite(&remote_cfg)?;
         let repo = Repository::open(&self.inner.repo_path).map_err(git_err)?;
-        // Ensure local branch points to HEAD (we always commit on HEAD).
+        // Ensure local branch and HEAD both point to the configured branch.
         let head = repo.head().map_err(git_err)?;
         let head_oid = head
             .target()
             .ok_or_else(|| SyncError::Transport("HEAD has no target (empty repo?)".into()))?;
         let local_branch_ref = format!("refs/heads/{}", remote_cfg.branch);
-        // Force-create or update the named branch ref.
         let _ = repo.reference(&local_branch_ref, head_oid, true, "align push branch");
+        let _ = repo.set_head(&local_branch_ref);
 
         let refspec = format!(
             "refs/heads/{branch}:refs/heads/{branch}",
             branch = remote_cfg.branch
         );
         self.push_remote_refs(&remote_cfg, &refspec)?;
+        let tracking = format!("refs/remotes/{}/{}", remote_cfg.name, remote_cfg.branch);
+        let _ = repo.reference(&tracking, head_oid, true, "sync push acknowledged");
         Ok(())
     }
 
     fn fetch_remote_refs(&self, remote_cfg: &RemoteConfig, refspec: &str) -> Result<(), SyncError> {
         let ssh_port = ssh_port_from_ssh_url(&remote_cfg.url);
-        if prefer_git_cli_ssh() && is_ssh_remote_url(&remote_cfg.url) {
-            return run_git(
-                &self.inner.repo_path,
-                &remote_cfg.auth,
-                ssh_port,
-                &["fetch", &remote_cfg.url, refspec],
-            );
-        }
-        match self.fetch_remote_refs_libgit2(remote_cfg, refspec) {
-            Ok(()) => Ok(()),
-            Err(e) if is_ssh_remote_url(&remote_cfg.url) && transport_is_ssh_banner_failure(&e) => {
+        let shallow = supports_shallow_url(&remote_cfg.url);
+        let run_cli = |use_shallow: bool| -> Result<(), SyncError> {
+            if use_shallow {
+                run_git(
+                    &self.inner.repo_path,
+                    &remote_cfg.auth,
+                    ssh_port,
+                    &["fetch", "--depth=1", &remote_cfg.url, refspec],
+                )
+            } else {
                 run_git(
                     &self.inner.repo_path,
                     &remote_cfg.auth,
                     ssh_port,
                     &["fetch", &remote_cfg.url, refspec],
                 )
+            }
+        };
+        if prefer_git_cli_ssh() && is_ssh_remote_url(&remote_cfg.url) {
+            return match run_cli(shallow) {
+                Err(e) if shallow && is_shallow_unsupported_err(&e) => run_cli(false),
+                other => other,
+            };
+        }
+        let libgit2_res = if shallow {
+            match self.fetch_remote_refs_libgit2(remote_cfg, refspec, Some(1)) {
+                Err(e) if is_shallow_unsupported_err(&e) => {
+                    self.fetch_remote_refs_libgit2(remote_cfg, refspec, None)
+                }
+                other => other,
+            }
+        } else {
+            self.fetch_remote_refs_libgit2(remote_cfg, refspec, None)
+        };
+        match libgit2_res {
+            Ok(()) => Ok(()),
+            Err(e) if is_ssh_remote_url(&remote_cfg.url) && transport_is_ssh_banner_failure(&e) => {
+                match run_cli(shallow) {
+                    Err(err) if shallow && is_shallow_unsupported_err(&err) => run_cli(false),
+                    other => other,
+                }
             }
             Err(e) => Err(e),
         }
@@ -784,6 +941,7 @@ impl GitBackend {
         &self,
         remote_cfg: &RemoteConfig,
         refspec: &str,
+        depth: Option<i32>,
     ) -> Result<(), SyncError> {
         let repo = Repository::open(&self.inner.repo_path).map_err(git_err)?;
         let mut remote = repo.remote_anonymous(&remote_cfg.url).map_err(git_err)?;
@@ -792,6 +950,9 @@ impl GitBackend {
         cb.credentials(move |url, user, allowed| build_creds(&auth, url, user, allowed));
         let mut opts = FetchOptions::new();
         opts.remote_callbacks(cb);
+        if let Some(d) = depth.filter(|d| *d > 0) {
+            opts.depth(d);
+        }
         remote
             .fetch(&[refspec], Some(&mut opts), None)
             .map_err(git_err)
@@ -2038,5 +2199,83 @@ mod tests {
         for bad in ["/tmp/bad\nkey", "/tmp/bad\rkey", "/tmp/bad\0key"] {
             assert!(quote_for_git_ssh_command(bad).is_err());
         }
+    }
+
+    #[test]
+    fn commit_generation_and_shallow_url_helpers() {
+        assert_eq!(parse_commit_generation("sync(abc): cycle [#12]"), Some(12));
+        assert_eq!(parse_commit_generation("sync: cycle"), None);
+        assert_eq!(parse_commit_generation("sync: cycle [#0]"), None);
+        assert_eq!(format_cycle_message("sync: cycle", 3), "sync: cycle [#3]");
+        assert_eq!(
+            format_cycle_message("sync: cycle [#9]", 3),
+            "sync: cycle [#9]"
+        );
+
+        assert!(supports_shallow_url("https://github.com/a/b.git"));
+        assert!(supports_shallow_url("ssh://git@github.com/a/b.git"));
+        assert!(supports_shallow_url("git@github.com:a/b.git"));
+        assert!(!supports_shallow_url("file:///tmp/bare.git"));
+        assert!(!supports_shallow_url("/tmp/bare.git"));
+        assert!(!supports_shallow_url(r"C:\repo\bare.git"));
+    }
+
+    #[test]
+    fn default_git_repo_path_is_stable_and_isolated_per_remote() {
+        let a1 = default_git_repo_path(Some("https://github.com/u/a.git"), "aerotab-sync");
+        let a2 = default_git_repo_path(Some("https://github.com/u/a.git"), "aerotab-sync");
+        let b = default_git_repo_path(Some("https://github.com/u/b.git"), "aerotab-sync");
+        let d = default_git_repo_path(None, "aerotab-sync");
+        assert_eq!(a1, a2);
+        assert_ne!(a1, b);
+        assert_ne!(a1, d);
+    }
+
+    #[tokio::test]
+    async fn push_aligns_head_and_auto_squash_triggers_only_on_dedicated_branch() {
+        let bare = bare_remote();
+        let url = path_to_file_url(&bare);
+
+        let dir_ded = tmpdir();
+        let ded = GitBackend::open_or_init(&dir_ded)
+            .unwrap()
+            .with_remote("origin", &url, "aerotab-sync")
+            .unwrap();
+        for i in 0..3u8 {
+            ded.put_blob(&format!("v3/op-{i}.bin"), &[i]).await.unwrap();
+            ded.commit_cycle("sync: cycle").await.unwrap();
+            ded.push_remote().await.unwrap();
+            if i < 2 {
+                assert!(!ded.maybe_auto_squash_with_threshold(3).await.unwrap());
+            }
+        }
+        assert_eq!(ded.effective_commit_count().unwrap(), 3);
+        assert!(ded.maybe_auto_squash_with_threshold(3).await.unwrap());
+        assert_eq!(ded.commit_count().unwrap(), 1);
+        assert_eq!(ded.effective_commit_count().unwrap(), 1);
+        assert_eq!(ded.get_blob("v3/op-2.bin").await.unwrap(), vec![2]);
+
+        // Generic branch must never auto-rewrite history.
+        let bare2 = bare_remote();
+        let dir_main = tmpdir();
+        let main_b = GitBackend::open_or_init(&dir_main)
+            .unwrap()
+            .with_remote("origin", path_to_file_url(&bare2), "master")
+            .unwrap();
+        for i in 0..3u8 {
+            main_b
+                .put_blob(&format!("v3/op-{i}.bin"), &[i])
+                .await
+                .unwrap();
+            main_b.commit_cycle("sync: cycle").await.unwrap();
+            main_b.push_remote().await.unwrap();
+        }
+        assert!(!main_b.maybe_auto_squash_with_threshold(3).await.unwrap());
+        assert_eq!(main_b.commit_count().unwrap(), 3);
+
+        let _ = std::fs::remove_dir_all(&dir_ded);
+        let _ = std::fs::remove_dir_all(&dir_main);
+        let _ = std::fs::remove_dir_all(&bare);
+        let _ = std::fs::remove_dir_all(&bare2);
     }
 }

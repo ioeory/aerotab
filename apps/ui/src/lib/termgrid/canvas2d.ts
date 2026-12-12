@@ -258,6 +258,7 @@ export class Canvas2DRenderer implements GridRenderer {
   }
 
   dispose() {
-    // canvas owned by caller
+    this.canvas.width = 0;
+    this.canvas.height = 0;
   }
 }

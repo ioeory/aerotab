@@ -48,6 +48,7 @@
   }: Props = $props();
 
   let dragIdx: number | null = $state(null);
+  let dragTabId: string | null = $state(null);
   let menuOpen = $state(false);
   let menuX = $state(0);
   let menuY = $state(0);
@@ -127,17 +128,35 @@
     onSplit?.(direction);
   }
 
-  function onDragStart(idx: number, ev: DragEvent) {
+  function onDragStart(idx: number, tabId: string, ev: DragEvent) {
     dragIdx = idx;
-    if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move';
+    dragTabId = tabId;
+    if (ev.dataTransfer) {
+      ev.dataTransfer.effectAllowed = 'move';
+      ev.dataTransfer.setData('text/plain', tabId);
+    }
   }
   function onDragOver(ev: DragEvent) {
     ev.preventDefault();
     if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
   }
 
+  function canShiftMerge(sourceId: string | null, targetId: string, ev: DragEvent): boolean {
+    if (!ev.shiftKey || !sourceId || sourceId === targetId) return false;
+    const src = tabs.tabs.find((t) => t.id === sourceId);
+    const dst = tabs.tabs.find((t) => t.id === targetId);
+    return src?.kind === 'terminal' && dst?.kind === 'terminal';
+  }
+
   function onTabDragOver(tabId: string, idx: number, ev: DragEvent) {
     if (isPaneDragActive()) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+      paneDropTabId = tabId;
+      return;
+    }
+    if (canShiftMerge(dragTabId, tabId, ev)) {
       ev.preventDefault();
       ev.stopPropagation();
       if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
@@ -154,14 +173,25 @@
       ev.preventDefault();
       ev.stopPropagation();
       paneDropTabId = null;
+      dragIdx = null;
+      dragTabId = null;
       endPaneDrag();
       tabs.mergePaneIntoTab(panePayload.tabId, panePayload.paneId, tabId);
       activateTab(tabId);
       return;
     }
     ev.preventDefault();
+    if (canShiftMerge(dragTabId, tabId, ev)) {
+      const srcId = dragTabId!;
+      dragIdx = null;
+      dragTabId = null;
+      paneDropTabId = null;
+      if (tabs.mergeTabIntoTab(srcId, tabId)) activateTab(tabId);
+      return;
+    }
     if (dragIdx != null) tabs.move(dragIdx, idx);
     dragIdx = null;
+    dragTabId = null;
     paneDropTabId = null;
   }
 
@@ -203,11 +233,16 @@
       tabindex="0"
       data-tab-drop={tab.id}
       draggable="true"
-      ondragstart={(e) => onDragStart(i, e)}
+      ondragstart={(e) => onDragStart(i, tab.id, e)}
       ondragenter={(e) => onTabDragOver(tab.id, i, e)}
       ondragover={(e) => onTabDragOver(tab.id, i, e)}
       ondrop={(e) => onDrop(i, tab.id, e)}
-      ondragend={() => endPaneDrag()}
+      ondragend={() => {
+        dragIdx = null;
+        dragTabId = null;
+        paneDropTabId = null;
+        endPaneDrag();
+      }}
       class:ring-1={paneDropTabId === tab.id}
       class:ring-[var(--color-accent)]={paneDropTabId === tab.id}
       onpointerdown={(e) => {
@@ -387,6 +422,31 @@
               disabled={!menuTab.panes.some((p) => p.kind === 'Ssh' || p.profileId || p.sshProfile)}>
         <FolderOpen size={15} /> {i18n.t('tabbar.openSftpTab')}
       </button>
+      {@const mergeTargets = tabs.tabs.filter((t) => t.kind === 'terminal' && t.id !== menuTab!.id)}
+      {#if mergeTargets.length > 0}
+        <div class="my-1 border-t border-[var(--color-border-soft)]"></div>
+        <div class="px-2.5 py-1 text-[11px] font-medium text-[var(--color-fg-muted)]">
+          {i18n.t('tabbar.mergeIntoTab')}
+        </div>
+        <div class="max-h-40 overflow-y-auto">
+          {#each mergeTargets as target (target.id)}
+            <button
+              type="button"
+              class="ctx-item"
+              role="menuitem"
+              onclick={() => {
+                const srcId = menuTab!.id;
+                const dstId = target.id;
+                closeMenu();
+                if (tabs.mergeTabIntoTab(srcId, dstId)) activateTab(dstId);
+              }}
+            >
+              <Columns2 size={14} />
+              <span class="truncate max-w-[180px]">{tabs.displayTitle(target)}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
     {/if}
   </div>
 {/if}

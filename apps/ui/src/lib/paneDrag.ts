@@ -201,12 +201,12 @@ export function startPointerPaneDrag(
     window.removeEventListener('pointermove', onMove, true);
     teardownPointerListeners();
     if (started) {
+      finishPointerDrag(up.clientX, up.clientY);
       try {
         handle.releasePointerCapture(up.pointerId);
       } catch {
         /* ignore */
       }
-      finishPointerDrag(up.clientX, up.clientY);
     } else {
       pointerDrag = null;
       activeDrag = null;

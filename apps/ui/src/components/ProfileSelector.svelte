@@ -10,15 +10,21 @@
 
   import { onMount, tick } from 'svelte';
   import {
-    Eraser, Monitor, Terminal as TerminalIcon, Cog, ArrowRight,
+    Eraser, Monitor, Terminal as TerminalIcon, ArrowRight, Zap, ArrowLeft, Eye, EyeOff, FolderOpen,
   } from '@lucide/svelte';
   import type { RpcClient } from '../lib/rpc';
-  import type { StoredProfile } from '../lib/types';
+  import type { SshAuth, SshProfileSpec, StoredProfile } from '../lib/types';
   import { i18n } from '../lib/i18n.svelte';
   import { hotkeys } from '../lib/hotkeys';
   import { getProfileCatalog } from '../lib/profileCatalog.svelte';
   import { scheduleModalFieldFocus } from '../lib/modalFocus';
   import { clampMenuToViewport } from '../lib/contextMenuPosition';
+  import { pickPrivateKeyPath } from '../lib/localFiles';
+  import {
+    parseQuickConnectAddress,
+    looksLikeQuickAddress,
+    formatQuickAddressLabel,
+  } from '../lib/quickConnect';
   import type { SplitDir, SplitSide } from '../lib/tabs.svelte';
   import { matchesProfileQuery, profileEndpointLabel, profileGroupName, sortProfiles, displayGroupName, isUngroupedGroupKey, UNGROUPED_GROUP_KEY } from '../lib/profileMeta';
   import ProfileIcon from './ProfileIcon.svelte';
@@ -47,7 +53,7 @@
     | { kind: 'profile'; profile: StoredProfile }
     | { kind: 'shell'; shell: ShellEntry }
     | { kind: 'ssh-config'; entry: SshConfigEntry }
-    | { kind: 'address'; address: string };
+    | { kind: 'address'; address: string; spec?: SshProfileSpec; saveAsProfile?: boolean };
 
   type PickerBlock =
     | { kind: 'header'; title: string; key: string }
@@ -57,7 +63,7 @@
   interface Props {
     rpc: RpcClient;
     onClose: () => void;
-    onOpen: (item: PickerItem) => void;
+    onOpen: (item: PickerItem) => void | Promise<void>;
     onSplit: (profile: StoredProfile, direction: SplitDir, side?: SplitSide) => Promise<boolean>;
     canSplit?: boolean;
     busy?: boolean;
@@ -192,6 +198,7 @@
 
   const visibleShells = $derived(shells.filter(matchShell));
   const visibleSshConfig = $derived(sshConfig.filter(matchSshConfig));
+  const quickParsed = $derived(parseQuickConnectAddress(query));
 
   const { blocks, navItems } = $derived.by((): { blocks: PickerBlock[]; navItems: PickerItem[] } => {
     const blocks: PickerBlock[] = [];
@@ -235,10 +242,15 @@
       }
     }
 
+    if (quickParsed && (navItems.length === 0 || looksLikeQuickAddress(query))) {
+      if (blocks.length > 0) {
+        blocks.push({ kind: 'header', title: i18n.t('picker.quickConnect'), key: 'hdr:quick' });
+      }
+      pushRow('quick-address', { kind: 'address', address: query.trim() });
+    }
+
     return { blocks, navItems };
   });
-
-  const showAddressRow = $derived(navItems.length === 0 && query.trim().length > 0);
 
   $effect(() => {
     void q;
@@ -255,13 +267,120 @@
     });
   });
 
+  // ----- inline quick-connect form state -----
+  let qcOpen = $state(false);
+  let qcHost = $state('');
+  let qcPort = $state(22);
+  let qcUser = $state('root');
+  let qcAuth = $state<'password' | 'key' | 'agent'>('password');
+  let qcPassword = $state('');
+  let showQcPassword = $state(false);
+  let qcKeyPath = $state('');
+  let qcKeyPassphrase = $state('');
+  let qcSaveProfile = $state(false);
+  let qcError = $state('');
+  let qcPasswordEl: HTMLInputElement | null = $state(null);
+  let qcUserEl: HTMLInputElement | null = $state(null);
+  let qcKeyEl: HTMLInputElement | null = $state(null);
+
+  async function openQuickForm(address: string) {
+    const parsed = parseQuickConnectAddress(address);
+    qcHost = parsed?.host ?? address.trim();
+    qcPort = parsed?.port ?? 22;
+    qcUser = parsed?.user ?? 'root';
+    qcPassword = '';
+    qcKeyPassphrase = '';
+    qcError = '';
+    qcOpen = true;
+    await tick();
+    if (qcAuth === 'password') {
+      if (parsed?.explicitUser) qcPasswordEl?.focus();
+      else qcUserEl?.focus();
+    } else if (qcAuth === 'key') {
+      qcKeyEl?.focus();
+    } else {
+      qcUserEl?.focus();
+    }
+  }
+
+  async function exitQuickForm() {
+    if (busy) return;
+    qcOpen = false;
+    qcError = '';
+    await tick();
+    inputEl?.focus();
+  }
+
+  async function pickQcKey() {
+    try {
+      const p = await pickPrivateKeyPath();
+      if (p) qcKeyPath = p;
+    } catch (e) {
+      qcError = (e as Error).message;
+    }
+  }
+
+  async function submitQuickConnect(ev?: SubmitEvent) {
+    ev?.preventDefault();
+    if (busy) return;
+    qcError = '';
+    const host = qcHost.trim();
+    const port = Number(qcPort);
+    const user = qcUser.trim() || 'root';
+    if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
+      qcError = i18n.t('profileModal.hostRequired');
+      return;
+    }
+    let auth: SshAuth;
+    if (qcAuth === 'password') {
+      if (!qcPassword) {
+        qcError = i18n.t('picker.quickPasswordRequired');
+        qcPasswordEl?.focus();
+        return;
+      }
+      auth = { Password: { secret: qcPassword } };
+    } else if (qcAuth === 'key') {
+      const key_path = qcKeyPath.trim();
+      if (!key_path) {
+        qcError = i18n.t('picker.quickKeyRequired');
+        qcKeyEl?.focus();
+        return;
+      }
+      auth = {
+        PublicKey: {
+          key_path,
+          ...(qcKeyPassphrase ? { passphrase: qcKeyPassphrase } : {}),
+        },
+      };
+    } else {
+      auth = 'Agent';
+    }
+    const spec: SshProfileSpec = { host, port, user, auth, jump_via: [] };
+    const label = formatQuickAddressLabel({
+      host,
+      port,
+      user,
+      explicitUser: Boolean(qcUser.trim()),
+      explicitPort: port !== 22,
+    });
+    try {
+      await onOpen({ kind: 'address', address: label, spec, saveAsProfile: qcSaveProfile });
+    } catch (e) {
+      qcError = (e as Error).message;
+    }
+  }
+
   // ----- actions -----
   async function chooseRecord(item: PickerItem) {
     if (busy) return;
+    if (item.kind === 'address' && !item.spec) {
+      await openQuickForm(item.address);
+      return;
+    }
     if (item.kind === 'profile') {
       pushRecent(item.profile.id);
     }
-    onOpen(item);
+    await onOpen(item);
   }
   function pushRecent(id: string) {
     const next = [id, ...recentIds.filter((x) => x !== id)].slice(0, 8);
@@ -278,7 +397,7 @@
     if (busy) return;
     const addr = query.trim();
     if (!addr) return;
-    onOpen({ kind: 'address', address: addr });
+    void openQuickForm(addr);
   }
   function wrapHover(next: number): number {
     const count = navItems.length;
@@ -349,113 +468,268 @@
   aria-modal="true"
   aria-label={i18n.t('picker.aria')}
   class="fixed inset-0 z-50 bg-black/50 grid place-items-start pt-12"
-  onclick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-  onkeydown={(e) => { if (e.key === 'Escape') onClose(); }}
+  onclick={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}
+  onkeydown={(e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (qcOpen) void exitQuickForm();
+      else if (!busy) onClose();
+    }
+  }}
   tabindex="-1"
 >
   <div class="picker-shell">
-    <input
-      bind:this={inputEl}
-      bind:value={query}
-      onkeydown={onKey}
-      type="text"
-      role="combobox"
-      aria-expanded="true"
-      aria-controls="picker-listbox"
-      aria-activedescendant={navItems.length > 0 ? `picker-option-${hover}` : undefined}
-      aria-autocomplete="list"
-      placeholder={i18n.t('picker.placeholder')}
-      class="picker-search"
-    />
+    {#if !qcOpen}
+      <input
+        bind:this={inputEl}
+        bind:value={query}
+        onkeydown={onKey}
+        type="text"
+        role="combobox"
+        aria-expanded="true"
+        aria-controls="picker-listbox"
+        aria-activedescendant={navItems.length > 0 ? `picker-option-${hover}` : undefined}
+        aria-autocomplete="list"
+        placeholder={i18n.t('picker.placeholder')}
+        class="picker-search"
+      />
 
-    <div id="picker-listbox" bind:this={scrollEl} class="picker-scroll" role="listbox">
-      {#each blocks as block (block.key)}
-        {#if block.kind === 'header'}
-          <div class="picker-cat">{block.title}</div>
-        {:else if block.kind === 'clearRecent'}
-          <button type="button" class="picker-row text-[var(--color-fg-muted)]" onclick={clearRecent}>
-            <Eraser size={13} />
-            <span class="picker-label">{i18n.t('picker.clearRecent')}</span>
+      <div id="picker-listbox" bind:this={scrollEl} class="picker-scroll" role="listbox">
+        {#each blocks as block (block.key)}
+          {#if block.kind === 'header'}
+            <div class="picker-cat">{block.title}</div>
+          {:else if block.kind === 'clearRecent'}
+            <button type="button" class="picker-row text-[var(--color-fg-muted)]" onclick={clearRecent}>
+              <Eraser size={13} />
+              <span class="picker-label">{i18n.t('picker.clearRecent')}</span>
+            </button>
+          {:else if block.item.kind === 'profile'}
+            {@const p = block.item.profile}
+            <button
+              id="picker-option-{block.navIndex}"
+              type="button"
+              role="option"
+              aria-selected={hover === block.navIndex}
+              data-picker-nav={block.navIndex}
+              class="picker-row"
+              class:active={hover === block.navIndex}
+              onclick={() => chooseRecord(block.item)}
+              oncontextmenu={(ev) => showProfileMenu(p, ev)}
+              onkeydown={(ev) => onProfileKey(p, ev)}
+              onmouseenter={() => { hover = block.navIndex; }}
+            >
+              <ProfileIcon icon={p.icon} name={p.name} kind={p.kind} size={13} />
+              <span class="picker-label">{p.name}</span>
+              <ProfileKindBadge kind={p.kind} compact />
+              {#if p.favorite}<span class="picker-pill">{i18n.t('picker.favorite')}</span>{/if}
+              {#each (p.tags ?? []).slice(0, 2) as tag (tag)}
+                <ProfileTag {tag} compact />
+              {/each}
+              <span class="picker-sub">{profileEndpointLabel(p)}</span>
+              {#if hover === block.navIndex}
+                <span class="picker-kbd">ENTER <ArrowRight size={10} /></span>
+              {/if}
+            </button>
+          {:else if block.item.kind === 'shell'}
+            {@const s = block.item.shell}
+            <button
+              id="picker-option-{block.navIndex}"
+              type="button"
+              role="option"
+              aria-selected={hover === block.navIndex}
+              data-picker-nav={block.navIndex}
+              class="picker-row"
+              class:active={hover === block.navIndex}
+              onclick={() => chooseRecord(block.item)}
+              onmouseenter={() => { hover = block.navIndex; }}
+            >
+              <TerminalIcon size={13} />
+              <span class="picker-label">{s.label}</span>
+              <span class="picker-sub">{s.command}</span>
+              {#if hover === block.navIndex}
+                <span class="picker-kbd">ENTER <ArrowRight size={10} /></span>
+              {/if}
+            </button>
+          {:else if block.item.kind === 'ssh-config'}
+            {@const e = block.item.entry}
+            <button
+              id="picker-option-{block.navIndex}"
+              type="button"
+              role="option"
+              aria-selected={hover === block.navIndex}
+              data-picker-nav={block.navIndex}
+              class="picker-row"
+              class:active={hover === block.navIndex}
+              onclick={() => chooseRecord(block.item)}
+              onmouseenter={() => { hover = block.navIndex; }}
+            >
+              <Monitor size={13} />
+              <span class="picker-label">{e.alias} (.ssh/config)</span>
+              <span class="picker-sub">{e.host}</span>
+              {#if hover === block.navIndex}
+                <span class="picker-kbd">ENTER <ArrowRight size={10} /></span>
+              {/if}
+            </button>
+          {:else if block.item.kind === 'address'}
+            {@const addrLabel = quickParsed ? formatQuickAddressLabel(quickParsed) : block.item.address}
+            <button
+              id="picker-option-{block.navIndex}"
+              type="button"
+              role="option"
+              aria-selected={hover === block.navIndex}
+              data-picker-nav={block.navIndex}
+              class="picker-row"
+              class:active={hover === block.navIndex}
+              onclick={() => chooseRecord(block.item)}
+              onmouseenter={() => { hover = block.navIndex; }}
+            >
+              <Zap size={13} />
+              <span class="picker-label">{i18n.t('picker.connectTo', { address: addrLabel })}</span>
+              <span class="picker-sub">{i18n.t('picker.quickConnectSub')}</span>
+              {#if hover === block.navIndex}
+                <span class="picker-kbd">ENTER <ArrowRight size={10} /></span>
+              {/if}
+            </button>
+          {/if}
+        {/each}
+      </div>
+    {:else}
+      <form class="qc-form" onsubmit={(e) => void submitQuickConnect(e)}>
+        <div class="qc-header">
+          <button type="button" class="qc-back" disabled={busy} onclick={() => void exitQuickForm()}>
+            <ArrowLeft size={14} aria-hidden="true" />
+            <span>{i18n.t('picker.quickBack')}</span>
           </button>
-        {:else if block.item.kind === 'profile'}
-          {@const p = block.item.profile}
-          <button
-            id="picker-option-{block.navIndex}"
-            type="button"
-            role="option"
-            aria-selected={hover === block.navIndex}
-            data-picker-nav={block.navIndex}
-            class="picker-row"
-            class:active={hover === block.navIndex}
-            onclick={() => chooseRecord(block.item)}
-            oncontextmenu={(ev) => showProfileMenu(p, ev)}
-            onkeydown={(ev) => onProfileKey(p, ev)}
-            onmouseenter={() => { hover = block.navIndex; }}
-          >
-            <ProfileIcon icon={p.icon} name={p.name} kind={p.kind} size={13} />
-            <span class="picker-label">{p.name}</span>
-            <ProfileKindBadge kind={p.kind} compact />
-            {#if p.favorite}<span class="picker-pill">{i18n.t('picker.favorite')}</span>{/if}
-            {#each (p.tags ?? []).slice(0, 2) as tag (tag)}
-              <ProfileTag {tag} compact />
-            {/each}
-            <span class="picker-sub">{profileEndpointLabel(p)}</span>
-            {#if hover === block.navIndex}
-              <span class="picker-kbd">ENTER <ArrowRight size={10} /></span>
-            {/if}
-          </button>
-        {:else if block.item.kind === 'shell'}
-          {@const s = block.item.shell}
-          <button
-            id="picker-option-{block.navIndex}"
-            type="button"
-            role="option"
-            aria-selected={hover === block.navIndex}
-            data-picker-nav={block.navIndex}
-            class="picker-row"
-            class:active={hover === block.navIndex}
-            onclick={() => chooseRecord(block.item)}
-            onmouseenter={() => { hover = block.navIndex; }}
-          >
-            <TerminalIcon size={13} />
-            <span class="picker-label">{s.label}</span>
-            <span class="picker-sub">{s.command}</span>
-            {#if hover === block.navIndex}
-              <span class="picker-kbd">ENTER <ArrowRight size={10} /></span>
-            {/if}
-          </button>
-        {:else if block.item.kind === 'ssh-config'}
-          {@const e = block.item.entry}
-          <button
-            id="picker-option-{block.navIndex}"
-            type="button"
-            role="option"
-            aria-selected={hover === block.navIndex}
-            data-picker-nav={block.navIndex}
-            class="picker-row"
-            class:active={hover === block.navIndex}
-            onclick={() => chooseRecord(block.item)}
-            onmouseenter={() => { hover = block.navIndex; }}
-          >
-            <Monitor size={13} />
-            <span class="picker-label">{e.alias} (.ssh/config)</span>
-            <span class="picker-sub">{e.host}</span>
-            {#if hover === block.navIndex}
-              <span class="picker-kbd">ENTER <ArrowRight size={10} /></span>
-            {/if}
-          </button>
+          <span class="qc-title">{i18n.t('picker.quickConnect')}</span>
+        </div>
+
+        <div class="qc-endpoint">
+          <div class="qc-field">
+            <label for="qc-user">{i18n.t('profileModal.user')}</label>
+            <input
+              id="qc-user"
+              bind:this={qcUserEl}
+              bind:value={qcUser}
+              type="text"
+              required
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+            />
+          </div>
+          <div class="qc-field qc-host">
+            <label for="qc-host">{i18n.t('profileModal.host')}</label>
+            <input
+              id="qc-host"
+              bind:value={qcHost}
+              type="text"
+              required
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+            />
+          </div>
+          <div class="qc-field qc-port">
+            <label for="qc-port">{i18n.t('profileModal.port')}</label>
+            <input id="qc-port" bind:value={qcPort} type="number" min="1" max="65535" required />
+          </div>
+        </div>
+
+        <fieldset class="qc-auth-fieldset">
+          <legend>{i18n.t('picker.quickAuthLabel')}</legend>
+          <div class="qc-auth-radios">
+            <label class="qc-radio" class:selected={qcAuth === 'password'}>
+              <input type="radio" name="qc-auth" value="password" bind:group={qcAuth} />
+              <span>{i18n.t('picker.quickAuthPassword')}</span>
+            </label>
+            <label class="qc-radio" class:selected={qcAuth === 'key'}>
+              <input type="radio" name="qc-auth" value="key" bind:group={qcAuth} />
+              <span>{i18n.t('picker.quickAuthKey')}</span>
+            </label>
+            <label class="qc-radio" class:selected={qcAuth === 'agent'}>
+              <input type="radio" name="qc-auth" value="agent" bind:group={qcAuth} />
+              <span>{i18n.t('picker.quickAuthAgent')}</span>
+            </label>
+          </div>
+        </fieldset>
+
+        {#if qcAuth === 'password'}
+          <div class="qc-field">
+            <label for="qc-password">{i18n.t('profileModal.password')}</label>
+            <div class="qc-inline">
+              <input
+                id="qc-password"
+                bind:this={qcPasswordEl}
+                type={showQcPassword ? 'text' : 'password'}
+                bind:value={qcPassword}
+                autocomplete="current-password"
+                required
+              />
+              <button
+                type="button"
+                class="qc-icon-btn"
+                aria-pressed={showQcPassword}
+                aria-label={showQcPassword ? i18n.t('sync.hidePassword') : i18n.t('sync.showPassword')}
+                onclick={() => { showQcPassword = !showQcPassword; }}
+              >
+                {#if showQcPassword}
+                  <EyeOff size={14} aria-hidden="true" />
+                {:else}
+                  <Eye size={14} aria-hidden="true" />
+                {/if}
+              </button>
+            </div>
+          </div>
+        {:else if qcAuth === 'key'}
+          <div class="qc-field">
+            <label for="qc-key-path">{i18n.t('profileModal.keyPath')}</label>
+            <div class="qc-inline">
+              <input
+                id="qc-key-path"
+                bind:this={qcKeyEl}
+                type="text"
+                bind:value={qcKeyPath}
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                placeholder="~/.ssh/id_ed25519"
+                required
+              />
+              <button type="button" class="qc-sec-btn" onclick={() => void pickQcKey()}>
+                <FolderOpen size={13} aria-hidden="true" />
+                <span>{i18n.t('sync.gitSshKeyBrowse')}</span>
+              </button>
+            </div>
+          </div>
+          <div class="qc-field">
+            <label for="qc-key-pass">{i18n.t('profileModal.passphrase')}</label>
+            <input id="qc-key-pass" type="password" bind:value={qcKeyPassphrase} autocomplete="off" />
+          </div>
+        {:else}
+          <p class="qc-hint">{i18n.t('picker.quickAgentHint')}</p>
         {/if}
-      {/each}
 
-      {#if showAddressRow}
-        <button type="button" class="picker-row active" onclick={submitAddress}>
-          <Cog size={13} />
-          <span class="picker-label">{i18n.t('picker.connectTo', { address: query.trim() })}</span>
-          <span class="picker-kbd">ENTER <ArrowRight size={10} /></span>
-        </button>
-      {/if}
-    </div>
-    {#if busy}<div class="picker-progress" role="status">{i18n.t('picker.connecting')}</div>{/if}
+        {#if qcError}
+          <div class="qc-error" role="alert">{qcError}</div>
+        {/if}
+
+        <div class="qc-footer">
+          <label class="qc-save">
+            <input type="checkbox" bind:checked={qcSaveProfile} />
+            <span>{i18n.t('picker.quickSaveProfile')}</span>
+          </label>
+          <div class="qc-actions">
+            <button type="button" class="qc-sec-btn" disabled={busy} onclick={() => void exitQuickForm()}>
+              {i18n.t('picker.quickBack')}
+            </button>
+            <button type="submit" class="qc-primary-btn" disabled={busy}>
+              {busy ? i18n.t('picker.connecting') : i18n.t('picker.quickSubmit')}
+            </button>
+          </div>
+        </div>
+      </form>
+    {/if}
+    {#if busy && !qcOpen}<div class="picker-progress" role="status">{i18n.t('picker.connecting')}</div>{/if}
   </div>
 </div>
 
@@ -604,5 +878,181 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
+  }
+  .qc-form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px 16px;
+    color: var(--color-fg);
+    font-size: var(--text-compact, 13px);
+  }
+  .qc-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--color-border-soft);
+  }
+  .qc-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-soft);
+    background: var(--color-panel-2);
+    color: var(--color-fg);
+    cursor: pointer;
+    font-size: 12px;
+  }
+  .qc-title {
+    font-weight: 600;
+    font-size: 13.5px;
+  }
+  .qc-endpoint {
+    display: grid;
+    grid-template-columns: minmax(90px, 1fr) minmax(180px, 2fr) 92px;
+    gap: 8px;
+  }
+  .qc-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .qc-field label,
+  .qc-auth-fieldset legend {
+    font-size: 11.5px;
+    color: var(--color-fg-muted);
+    font-weight: 500;
+  }
+  .qc-field input {
+    min-height: 32px;
+    padding: 6px 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-soft);
+    background: var(--color-bg);
+    color: var(--color-fg);
+    font: inherit;
+    min-width: 0;
+  }
+  .qc-field input:focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 1px;
+  }
+  .qc-field input:user-invalid {
+    border-color: var(--color-danger);
+  }
+  .qc-auth-fieldset {
+    border: 0;
+    padding: 0;
+    margin: 0;
+  }
+  .qc-auth-fieldset legend {
+    margin-bottom: 6px;
+  }
+  .qc-auth-radios {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .qc-radio {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 4px 8px;
+    border: 1px solid var(--color-border-soft);
+    border-radius: var(--radius-sm);
+    background: var(--color-panel-2);
+    color: var(--color-fg-muted);
+    cursor: pointer;
+    font-size: 12px;
+  }
+  .qc-radio input {
+    accent-color: var(--color-accent);
+  }
+  .qc-radio.selected {
+    color: var(--color-accent-text);
+    background: var(--color-surface-selected);
+    border-color: color-mix(in oklab, var(--color-accent) 55%, var(--color-border-soft));
+    font-weight: 600;
+  }
+  .qc-inline {
+    display: flex;
+    gap: 6px;
+  }
+  .qc-inline input {
+    flex: 1 1 auto;
+  }
+  .qc-icon-btn,
+  .qc-sec-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 32px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-soft);
+    background: var(--color-panel-2);
+    color: var(--color-fg);
+    cursor: pointer;
+    font: inherit;
+    font-size: 12px;
+  }
+  .qc-primary-btn {
+    min-height: 32px;
+    padding: 0 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    background: var(--color-accent);
+    color: var(--color-accent-fg);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .qc-primary-btn:disabled,
+  .qc-sec-btn:disabled,
+  .qc-back:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .qc-hint {
+    margin: 0;
+    font-size: 12px;
+    color: var(--color-fg-muted);
+  }
+  .qc-error {
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--color-danger-soft);
+    border: 1px solid color-mix(in oklab, var(--color-danger) 50%, var(--color-border-soft));
+    color: var(--color-danger);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .qc-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-top: 4px;
+  }
+  .qc-save {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--color-fg-muted);
+    cursor: pointer;
+  }
+  .qc-actions {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
   }
 </style>

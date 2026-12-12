@@ -67,7 +67,7 @@ impl SettingsStore {
         } else {
             settings_path
         };
-        let db = sled::open(&open_path)?;
+        let db = crate::sled_snapshot::open_lean(&open_path)?;
         let tree = db.open_tree("settings")?;
         let local = db.open_tree("local")?;
         if !read_only {

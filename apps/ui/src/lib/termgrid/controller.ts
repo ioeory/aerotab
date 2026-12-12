@@ -35,8 +35,8 @@ import {
 } from './mouseEncoder';
 import { Palette, type ThemeColors } from './palette';
 import type { GridRenderer } from './renderer';
-import { createFrameChannel, tauriInvoke } from './tauriChannel';
-import { WebGLRenderer } from './webgl';
+import { createFrameChannel, tauriInvoke, type FrameChannel } from './tauriChannel';
+import { WebGLContextLostError, WebGLRenderer } from './webgl';
 
 export type NativeRendererPref = 'auto' | 'webgl' | 'canvas2d';
 export type LinkModifier = 'none' | 'ctrl' | 'alt' | 'meta';
@@ -88,6 +88,12 @@ export interface NativeTerminalOptions {
   onTrzszDetected?: () => void;
   onZmodemHint?: () => void;
   onClipboard?: (bytes: Uint8Array) => void;
+  /** Initial visibility of this pane (`false` avoids allocating a WebGL context on boot). */
+  initialVisible?: boolean;
+  /** Delay before disposing an invisible tab's renderer (default 1500 ms). */
+  suspendDelayMs?: number;
+  /** Called if renderer resume swaps the `<canvas>` element (e.g. after WebGL context loss). */
+  onCanvasChange?: (canvas: HTMLCanvasElement) => void;
   /** WebView: pointer landed on this surface — promote the pane before focusing IME. */
   onActivate?: () => void;
   /** Fired when scrollback viewport metrics change (for the overlay scrollbar). */
@@ -123,6 +129,13 @@ export class NativeTerminalController {
   isDisposed() { return this.disposed; }
 
   private alive = true;
+  private visible = true;
+  private started = false;
+  private wasSuspended = false;
+  private suspendTimer: number | null = null;
+  private canvasNeedsReplace = false;
+  private frameChannel: FrameChannel | null = null;
+  private webglRecoveryAttempts = 0;
   private focused = false;
   private cursorBlinkOn = true;
   private blinkTimer: number | null = null;
@@ -247,6 +260,7 @@ export class NativeTerminalController {
     this.opts = opts;
     this.rpc = opts.rpc;
     this.sessionId = opts.sessionId;
+    this.visible = opts.initialVisible ?? true;
     this.palette = new Palette(opts.theme);
   }
 
@@ -259,7 +273,12 @@ export class NativeTerminalController {
       backend: this.renderer?.kind ?? 'uninitialized',
     }));
     this.applyFontFromOpts();
-    this.createRenderer();
+    if (this.visible) {
+      this.createRenderer();
+    } else {
+      this.wasSuspended = true;
+    }
+    this.started = true;
     await this.rpc.call('terminal.attach', {
       id: this.sessionId,
       cols: this.cols,
@@ -270,10 +289,15 @@ export class NativeTerminalController {
     if (this.disposed) return;
     this.bindInput();
     this.observeResize();
-    this.startBlink();
-    this.schedulePaint();
+    if (this.visible) {
+      this.startBlink();
+      this.schedulePaint();
+    } else {
+      this.lastSentVisible = false;
+      void this.rpc.call('terminal.setVisible', { id: this.sessionId, visible: false });
+    }
     const viaChannel = await this.connectFrames();
-    if (viaChannel && !this.disposed) {
+    if (viaChannel && !this.disposed && this.visible) {
       await this.rpc.call('terminal.snapshot', { id: this.sessionId });
     }
   }
@@ -295,6 +319,7 @@ export class NativeTerminalController {
   /** Fixed capture target; stream frames cannot substitute for its actual draw. */
   async waitForDraw(timeoutMs = 3000): Promise<void> {
     if (this.captureInFlight) throw new Error('WebView draw capture already in progress');
+    if (!this.renderer && !this.disposed) this.resumeRenderer();
     this.captureInFlight = true;
     const revision = ++this.configRevision;
     this.geometryDiagnostic('capture');
@@ -331,7 +356,8 @@ export class NativeTerminalController {
       this.captureInFlight = false;
       this.awaitingFullBase = true;
       // Discarded stream damage needs a new full base; core/parser stays attached.
-      if (!this.disposed) void this.rpc.call('terminal.snapshot', { id: this.sessionId });
+      if (!this.disposed && this.visible) void this.rpc.call('terminal.snapshot', { id: this.sessionId });
+      if (!this.disposed && !this.visible && this.renderer != null) this.scheduleSuspend();
     }
   }
 
@@ -401,6 +427,26 @@ export class NativeTerminalController {
   }
 
   setVisible(visible: boolean) {
+    this.visible = visible;
+    this.clearSuspendTimer();
+    if (!visible) {
+      this.stopBlink();
+      if (!this.captureInFlight && this.raf != null) {
+        cancelAnimationFrame(this.raf);
+        this.raf = null;
+        this.needsPaint = false;
+      }
+      this.scheduleSuspend();
+    } else {
+      this.webglRecoveryAttempts = 0;
+      if (!this.renderer && (this.started || this.wasSuspended)) {
+        this.resumeRenderer();
+      }
+      if (this.started || this.wasSuspended) {
+        this.startBlink();
+      }
+    }
+
     if (this.lastSentVisible === visible) return;
     const wasHidden = this.lastSentVisible === false;
     this.lastSentVisible = visible;
@@ -523,31 +569,28 @@ export class NativeTerminalController {
   async dispose(opts: { detachEngine?: boolean } = {}) {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearSuspendTimer();
+    this.stopBlink();
     this.unregisterPipeline?.();
     this.unregisterPipeline = null;
     this.drawBarrier.dispose();
     this.pendingDraw = null;
     this.resizeObs?.disconnect();
     this.resizeObs = null;
-    if (this.blinkTimer != null) window.clearInterval(this.blinkTimer);
     if (this.raf != null) cancelAnimationFrame(this.raf);
     if (this.wsReconnectTimer != null) {
-      window.clearTimeout(this.wsReconnectTimer);
+      (window.clearTimeout ?? globalThis.clearTimeout)(this.wsReconnectTimer);
       this.wsReconnectTimer = null;
     }
     if (this.ws) {
       try { this.ws.close(); } catch { /* ignore */ }
       this.ws = null;
     }
-    const canvas = this.opts.canvas;
-    canvas.removeEventListener('keydown', this.boundKey as EventListener);
-    canvas.removeEventListener('paste', this.boundPaste as EventListener);
-    canvas.removeEventListener('wheel', this.boundWheel);
-    canvas.removeEventListener('pointerdown', this.boundPtrDown);
-    canvas.removeEventListener('pointermove', this.boundPtrMove);
-    canvas.removeEventListener('pointerup', this.boundPtrUp);
-    canvas.removeEventListener('pointerleave', this.boundPtrLeave);
-    canvas.removeEventListener('mousedown', this.boundMouseDown);
+    if (this.frameChannel) {
+      try { this.frameChannel.onmessage = () => {}; } catch { /* ignore */ }
+      this.frameChannel = null;
+    }
+    this.unbindCanvasInput(this.opts.canvas);
     window.removeEventListener('keydown', this.boundWinKey, true);
     window.removeEventListener('paste', this.boundWinPaste, true);
     window.removeEventListener('blur', this.boundInputBlur);
@@ -560,7 +603,7 @@ export class NativeTerminalController {
       ime.removeEventListener('compositionend', this.boundCompEnd as EventListener);
       ime.removeEventListener('input', this.boundInput as EventListener);
     }
-    if (this.hoverTimer != null) window.clearTimeout(this.hoverTimer);
+    if (this.hoverTimer != null) (window.clearTimeout ?? globalThis.clearTimeout)(this.hoverTimer);
     this.renderer?.dispose();
     this.renderer = null;
     if (!opts.detachEngine) return;
@@ -572,6 +615,67 @@ export class NativeTerminalController {
   }
 
   // ---- private ----
+
+  private clearSuspendTimer() {
+    if (this.suspendTimer != null) {
+      (window.clearTimeout ?? globalThis.clearTimeout)(this.suspendTimer);
+      this.suspendTimer = null;
+    }
+  }
+
+  private scheduleSuspend() {
+    this.clearSuspendTimer();
+    if (this.disposed || this.visible || this.renderer == null) return;
+    const delay = Math.max(0, this.opts.suspendDelayMs ?? 1500);
+    const scheduleTimeout = window.setTimeout ?? globalThis.setTimeout;
+    this.suspendTimer = scheduleTimeout(() => {
+      this.suspendTimer = null;
+      this.suspendRenderer();
+    }, delay);
+  }
+
+  private suspendRenderer() {
+    if (this.disposed || this.visible || this.captureInFlight || !this.renderer) return;
+    if (this.raf != null) {
+      cancelAnimationFrame(this.raf);
+      this.raf = null;
+      this.needsPaint = false;
+    }
+    const wasWebgl = this.renderer.kind === 'webgl';
+    this.renderer.dispose();
+    this.renderer = null;
+    this.wasSuspended = true;
+    this.grid.resize(0, 0);
+    if (wasWebgl) this.canvasNeedsReplace = true;
+  }
+
+  private replaceCanvasForResume() {
+    if (!this.canvasNeedsReplace) return;
+    this.canvasNeedsReplace = false;
+    const old = this.opts.canvas;
+    if (
+      typeof document === 'undefined'
+      || typeof document.createElement !== 'function'
+      || typeof old.replaceWith !== 'function'
+    ) {
+      return;
+    }
+    const fresh = document.createElement('canvas');
+    fresh.className = old.className;
+    fresh.tabIndex = old.tabIndex;
+    this.unbindCanvasInput(old);
+    old.replaceWith(fresh);
+    this.opts.canvas = fresh;
+    this.bindCanvasInput(fresh);
+    this.opts.onCanvasChange?.(fresh);
+  }
+
+  private resumeRenderer(forceCanvas2d = false) {
+    if (this.disposed || this.renderer) return;
+    this.wasSuspended = false;
+    this.replaceCanvasForResume();
+    this.createRenderer(forceCanvas2d);
+  }
 
   private applyFontFromOpts() {
     const dpr = window.devicePixelRatio || 1;
@@ -586,9 +690,9 @@ export class NativeTerminalController {
     this.metrics = measureCell(this.spec);
   }
 
-  private createRenderer() {
+  private createRenderer(forceCanvas2d = false) {
     const pref = this.opts.renderer ?? 'auto';
-    const force2d = pref === 'canvas2d' || !!this.opts.translucent || !!this.opts.ligatures;
+    const force2d = forceCanvas2d || pref === 'canvas2d' || !!this.opts.translucent || !!this.opts.ligatures;
     if (!force2d) {
       try {
         this.renderer = new WebGLRenderer(this.opts.canvas, this.spec, this.metrics);
@@ -604,6 +708,7 @@ export class NativeTerminalController {
   private async connectFrames(): Promise<boolean> {
     const invoke = tauriInvoke();
     const channel = createFrameChannel((buf) => this.onFrame(buf));
+    this.frameChannel = channel;
     if (invoke && channel) {
       await invoke('terminal_frames', {
         sessionId: this.sessionId,
@@ -753,12 +858,12 @@ export class NativeTerminalController {
   }
 
   private schedulePaint() {
-    if (this.disposed) return;
+    if (this.disposed || (!this.visible && !this.captureInFlight)) return;
     this.needsPaint = true;
     if (this.raf != null) return;
     this.raf = requestAnimationFrame(() => {
       this.raf = null;
-      if (!this.needsPaint || !this.renderer) return;
+      if ((!this.visible && !this.captureInFlight) || !this.needsPaint || !this.renderer) return;
       this.needsPaint = false;
       const ticket = this.pendingDraw;
       const cursor = this.cursorState();
@@ -792,6 +897,25 @@ export class NativeTerminalController {
           } catch { /* Diagnostics must never affect rendering or readiness. */ }
         }
       } catch (error) {
+        if (
+          !ticket
+          && error instanceof WebGLContextLostError
+          && this.renderer?.kind === 'webgl'
+          && this.visible
+          && !this.disposed
+        ) {
+          this.renderer.dispose();
+          this.renderer = null;
+          this.canvasNeedsReplace = true;
+          this.webglRecoveryAttempts += 1;
+          try {
+            this.resumeRenderer(this.webglRecoveryAttempts > 1);
+            if (this.renderer) this.schedulePaint();
+          } catch (recoverError) {
+            console.warn('[termgrid] webgl recovery failed', recoverError);
+          }
+          return;
+        }
         this.drawBarrier.fail(error instanceof Error ? error : new Error(String(error)));
         console.warn('[termgrid] render failed', error);
       }
@@ -810,21 +934,50 @@ export class NativeTerminalController {
   }
 
   private startBlink() {
-    if (!(this.opts.cursorBlink ?? true)) return;
-    this.blinkTimer = window.setInterval(() => {
+    if (!(this.opts.cursorBlink ?? true) || !this.visible || this.disposed || this.blinkTimer != null) return;
+    const scheduleInterval = window.setInterval ?? globalThis.setInterval;
+    this.blinkTimer = scheduleInterval(() => {
       this.cursorBlinkOn = !this.cursorBlinkOn;
       this.schedulePaint();
     }, 530);
   }
 
-  private bindInput() {
-    const ime = this.opts.input;
-    const canvas = this.opts.canvas;
+  private stopBlink() {
+    if (this.blinkTimer != null) {
+      (window.clearInterval ?? globalThis.clearInterval)(this.blinkTimer);
+      this.blinkTimer = null;
+    }
+  }
+
+  private bindCanvasInput(canvas: HTMLCanvasElement) {
     // Bind keys on both targets: IME may fail to hold focus on WebView2
     // (opacity/stacking), so the canvas must also accept keydown.
     canvas.tabIndex = 0;
     canvas.addEventListener('keydown', this.boundKey as EventListener);
     canvas.addEventListener('paste', this.boundPaste as EventListener);
+    canvas.addEventListener('wheel', this.boundWheel, { passive: false });
+    canvas.addEventListener('pointerdown', this.boundPtrDown);
+    canvas.addEventListener('pointermove', this.boundPtrMove);
+    canvas.addEventListener('pointerup', this.boundPtrUp);
+    canvas.addEventListener('pointerleave', this.boundPtrLeave);
+    canvas.addEventListener('mousedown', this.boundMouseDown);
+  }
+
+  private unbindCanvasInput(canvas: HTMLCanvasElement) {
+    canvas.removeEventListener('keydown', this.boundKey as EventListener);
+    canvas.removeEventListener('paste', this.boundPaste as EventListener);
+    canvas.removeEventListener('wheel', this.boundWheel);
+    canvas.removeEventListener('pointerdown', this.boundPtrDown);
+    canvas.removeEventListener('pointermove', this.boundPtrMove);
+    canvas.removeEventListener('pointerup', this.boundPtrUp);
+    canvas.removeEventListener('pointerleave', this.boundPtrLeave);
+    canvas.removeEventListener('mousedown', this.boundMouseDown);
+  }
+
+  private bindInput() {
+    const ime = this.opts.input;
+    const canvas = this.opts.canvas;
+    this.bindCanvasInput(canvas);
     if (ime) {
       ime.tabIndex = 0;
       ime.addEventListener('keydown', this.boundKey as EventListener);
@@ -839,12 +992,6 @@ export class NativeTerminalController {
     window.addEventListener('keydown', this.boundWinKey, true);
     window.addEventListener('paste', this.boundWinPaste, true);
     window.addEventListener('blur', this.boundInputBlur);
-    canvas.addEventListener('wheel', this.boundWheel, { passive: false });
-    canvas.addEventListener('pointerdown', this.boundPtrDown);
-    canvas.addEventListener('pointermove', this.boundPtrMove);
-    canvas.addEventListener('pointerup', this.boundPtrUp);
-    canvas.addEventListener('pointerleave', this.boundPtrLeave);
-    canvas.addEventListener('mousedown', this.boundMouseDown);
   }
 
   private observeResize() {

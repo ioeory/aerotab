@@ -184,7 +184,7 @@ impl SledStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, SyncError> {
         let path = path.as_ref().to_path_buf();
         std::fs::create_dir_all(&path).map_err(io_err)?;
-        let db = sled::open(&path).map_err(sled_err)?;
+        let db = crate::sled_snapshot::open_lean(&path).map_err(sled_err)?;
         Ok(Self {
             inner: Arc::new(SledInner { db, path }),
         })

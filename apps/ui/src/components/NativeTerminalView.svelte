@@ -229,7 +229,9 @@
         observer?.receipt(receipt);
       },
       rpc,
+      initialVisible: visible,
       canvas,
+      onCanvasChange: (next) => { canvas = next; },
       input,
       fontFamily,
       fontSize,
@@ -269,7 +271,7 @@
     controller = ctl;
     void ctl.start().then(async () => {
       if (disposed || surfaceError) return;
-      if (tauriInvoke()) {
+      if (tauriInvoke() && visible) {
         await ctl.waitForInitialDraw();
         if (disposed || surfaceError) return;
       }
@@ -279,7 +281,7 @@
   });
 
   $effect(() => {
-    controller?.setVisible(visible && !occluded);
+    controller?.setVisible(visible);
     void visible; void occluded; void active;
   });
 

@@ -17,7 +17,7 @@ export interface GlyphRect {
   dx: number;
 }
 
-const ATLAS_SIZE = 2048;
+const ATLAS_SIZE = 1024;
 /** Extra device px around each glyph so antialiasing/overhang is not clipped. */
 const PAD = 2;
 
@@ -40,8 +40,11 @@ export class GlyphAtlas {
   private shelfH = 0;
   /** Bumped whenever the page is cleared or the font changes. */
   generation = 0;
+  /** Bumped whenever the page pixels change (clear or new glyph rasterised). */
+  version = 0;
   /** True when pixels changed since the last `markUploaded()`. */
   dirty = false;
+  private disposed = false;
   private spec: FontSpec;
   private metrics: CellMetrics;
 
@@ -65,13 +68,24 @@ export class GlyphAtlas {
   }
 
   clear() {
+    if (this.disposed) return;
     this.ctx.clearRect(0, 0, ATLAS_SIZE, ATLAS_SIZE);
     this.map.clear();
     this.shelfX = PAD;
     this.shelfY = PAD;
     this.shelfH = 0;
     this.generation++;
+    this.version++;
     this.dirty = true;
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.map.clear();
+    this.canvas.width = 0;
+    this.canvas.height = 0;
+    this.dirty = false;
   }
 
   markUploaded() {
@@ -126,7 +140,67 @@ export class GlyphAtlas {
     // Draw into the padded slot; position in CSS px (transform handles dpr).
     ctx.fillText(str, (x + PAD) / dpr, (y + PAD) / dpr + this.metrics.baseline);
     ctx.restore();
+    this.version++;
     this.dirty = true;
     return { x, y, w, h, dx: -PAD };
   }
+}
+
+interface PooledAtlas {
+  key: string;
+  atlas: GlyphAtlas;
+  refs: number;
+}
+
+const atlasPool = new Map<string, PooledAtlas>();
+const atlasKeys = new WeakMap<GlyphAtlas, string>();
+
+export function glyphAtlasKey(spec: FontSpec, metrics: CellMetrics): string {
+  return [
+    spec.family,
+    spec.size,
+    spec.weight,
+    spec.weightBold,
+    spec.linePadding,
+    spec.dpr,
+    metrics.deviceWidth,
+    metrics.deviceHeight,
+    metrics.baseline,
+  ].join('|');
+}
+
+export function acquireSharedGlyphAtlas(spec: FontSpec, metrics: CellMetrics): GlyphAtlas {
+  const key = glyphAtlasKey(spec, metrics);
+  const existing = atlasPool.get(key);
+  if (existing) {
+    existing.refs += 1;
+    return existing.atlas;
+  }
+  const atlas = new GlyphAtlas(spec, metrics);
+  atlasPool.set(key, { key, atlas, refs: 1 });
+  atlasKeys.set(atlas, key);
+  return atlas;
+}
+
+export function releaseSharedGlyphAtlas(atlas: GlyphAtlas): void {
+  const key = atlasKeys.get(atlas);
+  if (!key) {
+    atlas.dispose();
+    return;
+  }
+  const entry = atlasPool.get(key);
+  if (!entry || entry.atlas !== atlas) {
+    atlas.dispose();
+    return;
+  }
+  entry.refs -= 1;
+  if (entry.refs <= 0) {
+    atlasPool.delete(key);
+    atlasKeys.delete(atlas);
+    atlas.dispose();
+  }
+}
+
+export function sharedGlyphAtlasCount(): number {
+  return atlasPool.size;
 }

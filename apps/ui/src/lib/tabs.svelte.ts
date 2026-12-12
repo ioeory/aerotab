@@ -557,6 +557,24 @@ class TabStore {
     return this.movePaneBetweenTabs(sourceTabId, sourceId, targetTabId, anchorId, side);
   }
 
+  /** Merge all panes of `sourceTabId` into `targetTabId` (closing `sourceTabId`). */
+  mergeTabIntoTab(sourceTabId: string, targetTabId: string, side: PaneDropSide = 'right'): boolean {
+    if (sourceTabId === targetTabId) return false;
+    const sourceTab = this.tabs.find((candidate) => candidate.id === sourceTabId);
+    const targetTab = this.tabs.find((candidate) => candidate.id === targetTabId);
+    if (!sourceTab || !targetTab) return false;
+    if (sourceTab.kind !== 'terminal' || targetTab.kind !== 'terminal') return false;
+    if (sourceTab.panes.length === 0 || targetTab.panes.length === 0) return false;
+    const paneIds = sourceTab.panes.map((pane) => pane.id);
+    let moved = false;
+    for (const paneId of paneIds) {
+      if (this.mergePaneIntoTab(sourceTabId, paneId, targetTabId, side)) {
+        moved = true;
+      }
+    }
+    return moved;
+  }
+
   activate(id: string) {
     if (this.tabs.some((tab) => tab.id === id)) this.activeId = id;
   }

@@ -18,6 +18,21 @@ export type SyncGroup =
 
 export type GitAuthMode = 'none' | 'https' | 'ssh' | 'oauth_github' | 'oauth_gitlab';
 
+/** Infer Git transport auth mode from a remote URL when not explicitly overridden. */
+export function inferGitAuthFromUrl(url: string): 'https' | 'ssh' | 'none' {
+  const trimmed = url.trim();
+  if (!trimmed) return 'none';
+  if (/^https?:\/\//i.test(trimmed)) return 'https';
+  if (/^ssh:\/\//i.test(trimmed) || /^[^/\s:@]+@[^/\s:]+:/.test(trimmed)) return 'ssh';
+  return 'none';
+}
+
+export function resolveEffectiveGitAuthMode(settings: PersistedSyncSettings | null): GitAuthMode {
+  const mode = settings?.gitAuthMode;
+  if (mode && mode !== 'none') return mode;
+  return inferGitAuthFromUrl(settings?.gitRemoteUrl ?? '');
+}
+
 export interface PersistedSyncSettings {
   backend?: SyncBackend;
   s3Endpoint?: string;
@@ -188,7 +203,7 @@ function hasMinimumSyncConfig(settings: PersistedSyncSettings): boolean {
     return Boolean(settings.webdavUrl?.trim());
   }
   if (settings.backend === 'git') {
-    return Boolean(settings.gitRepoPath?.trim());
+    return Boolean(settings.gitRemoteUrl?.trim() || settings.gitRepoPath?.trim());
   }
   return false;
 }
@@ -233,29 +248,29 @@ export async function configureSyncEngineFromSettings(
 
   const args: Record<string, unknown> = {
     protocol: settings.protocol ?? 3,
-    repo_path: settings.gitRepoPath,
+    repo_path: settings.gitRepoPath?.trim() || undefined,
     master_password: masterPassword,
     author_name: settings.gitAuthorName || undefined,
     author_email: settings.gitAuthorEmail || undefined,
     state_dir: settings.stateDir || undefined,
-    remote_name: settings.gitRemoteName ?? 'origin',
-    remote_branch: settings.gitRemoteBranch ?? 'main',
+    remote_name: settings.gitRemoteName?.trim() || 'origin',
+    remote_branch: settings.gitRemoteBranch?.trim() || 'aerotab-sync',
   };
   if (settings.gitRemoteUrl) args.remote_url = settings.gitRemoteUrl;
-  const mode = settings.gitAuthMode ?? 'none';
+  const mode = resolveEffectiveGitAuthMode(settings);
   if (mode === 'https') {
     args.remote_auth = 'https';
     const pw = await loadGitHttpsPassword(rpc, settings);
     if (!pw) {
       throw new Error(
-        'Git HTTPS token is missing. Enter your PAT and click “Save Git token” or Configure / re-key.',
+        'Git HTTPS token is missing. Enter your PAT and click “Test & Connect”.',
       );
     }
-    args.remote_user = settings.gitRemoteUser?.trim() || 'oauth2';
+    args.remote_user = settings.gitRemoteUser?.trim() || '';
     args.remote_password = pw;
   } else if (mode === 'ssh') {
     args.remote_auth = 'ssh';
-    args.remote_ssh_key = settings.gitSshKeyPath;
+    if (settings.gitSshKeyPath?.trim()) args.remote_ssh_key = settings.gitSshKeyPath.trim();
     const saved = await rpc.call<{ secret: string }>('secret.getMaster', { account: 'sync.git.ssh' }).catch(() => ({ secret: '' }));
     if (settings.gitSshPassphrase || saved.secret) args.remote_ssh_passphrase = settings.gitSshPassphrase || saved.secret;
     const port = Number(settings.gitSshPort);
@@ -328,7 +343,7 @@ export async function bootstrapSyncEngine(rpc: RpcClient): Promise<SyncBootstrap
   try {
     const has = await rpc.call<{ has: boolean }>('secret.hasMaster', secretParams(settings));
     if (!has.has) return 'no_keyring_secret';
-    if (settings.backend === 'git' && settings.gitAuthMode === 'https') {
+    if (settings.backend === 'git' && resolveEffectiveGitAuthMode(settings) === 'https') {
       const token = await loadGitHttpsPassword(rpc, settings);
       if (!token) return 'no_git_https_secret';
     }

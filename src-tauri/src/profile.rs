@@ -149,7 +149,7 @@ impl ProfileStore {
         } else {
             path.as_ref().to_path_buf()
         };
-        let db = sled::open(&open_path)?;
+        let db = crate::sled_snapshot::open_lean(&open_path)?;
         let _ = db.open_tree(TREE_NAME)?;
         Ok(Self {
             inner: Arc::new(Inner {

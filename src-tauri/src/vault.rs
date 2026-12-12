@@ -105,7 +105,7 @@ impl VaultStore {
     pub fn open_with_params(dir: impl AsRef<Path>, params: KdfParams) -> Result<Self, VaultError> {
         let dir = dir.as_ref();
         std::fs::create_dir_all(dir).map_err(sled::Error::Io)?;
-        let db = sled::open(dir.join("vault.sled"))?;
+        let db = crate::sled_snapshot::open_lean(dir.join("vault.sled"))?;
         let tree = db.open_tree("vault")?;
         Ok(Self {
             inner: Arc::new(Inner {

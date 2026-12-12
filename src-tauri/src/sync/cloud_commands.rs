@@ -73,21 +73,102 @@ async fn factory(kind: &str, params: &Value) -> Result<(Arc<dyn BlobStore>, Stri
 pub(crate) fn register(dispatcher: &Dispatcher, state: Arc<AppState>) {
     dispatcher.register("sync.testProvider", move |params| async move {
         if params["backend"] == "git" {
-            let path = params["gitRepoPath"].as_str().ok_or_else(||invalid_params("Git path required"))?;
-            let mut backend = GitBackend::open_or_init(path).map_err(|e|internal(e.to_string()))?;
-            if let Some(url) = params["gitRemoteUrl"].as_str().filter(|s| !s.is_empty()) {
-                backend = backend.with_remote(params["gitRemoteName"].as_str().unwrap_or("origin"),url,params["gitRemoteBranch"].as_str().unwrap_or("master")).map_err(|e|internal(e.to_string()))?;
-                if params["gitAuthMode"] == "https" { let token=crate::secret::get_secret("sync.git.https").map_err(|_|invalid_params("Git token missing"))?; backend=backend.with_https_auth(params["gitRemoteUser"].as_str().unwrap_or("oauth2").to_string(),token); }
-                if params["gitAuthMode"] == "ssh" { backend=backend.with_ssh_key(params["gitSshKeyPath"].as_str().unwrap_or_default().to_string(),crate::secret::get_secret("sync.git.ssh").ok()); }
-                if let Some(provider)=params["gitAuthMode"].as_str().and_then(|s|s.strip_prefix("oauth_")) { let prov=parse_oauth_provider(provider)?; let token=oauth::load_token(prov).map_err(|e|internal(e.to_string()))?.ok_or_else(||invalid_params("OAuth token missing"))?; let (user,pass)=oauth_https_credentials(prov,token);backend=backend.with_https_auth(user,pass); }
-            }
-            let blobs=backend.preview_blobs().await.map_err(|e|internal(e.to_string()))?;
-            Ok(json!({"readOnly":true,"objects":blobs.list_blobs("").await.map_err(|e|internal(e.to_string()))?.len()}))
+            let auth_mode = params["gitAuthMode"].as_str().unwrap_or("none");
+            let remote_url = params["gitRemoteUrl"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let effective_mode = if auth_mode != "none" {
+                auth_mode
+            } else if let Some(u) = remote_url {
+                if u.starts_with("https://") || u.starts_with("http://") {
+                    "https"
+                } else if u.starts_with("ssh://")
+                    || u.split('/').next().is_some_and(|head| {
+                        head.contains('@')
+                            && head.split('@').nth(1).is_some_and(|h| h.contains(':'))
+                    })
+                {
+                    "ssh"
+                } else {
+                    "none"
+                }
+            } else {
+                "none"
+            };
+            let oauth_provider = effective_mode.strip_prefix("oauth_");
+            let remote_auth = match effective_mode {
+                "https" => Some("https"),
+                "ssh" => Some("ssh"),
+                _ => None,
+            };
+            let https_pw = if effective_mode == "https" {
+                Some(
+                    crate::secret::get_secret("sync.git.https")
+                        .map_err(|_| invalid_params("Git token missing"))?,
+                )
+            } else {
+                None
+            };
+            let ssh_passphrase = if effective_mode == "ssh" {
+                crate::secret::get_secret("sync.git.ssh").ok()
+            } else {
+                None
+            };
+            let ssh_port = params["gitSshPort"]
+                .as_u64()
+                .and_then(|p| u16::try_from(p).ok())
+                .filter(|p| *p > 0 && *p != 22);
+            let branch = params["gitRemoteBranch"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("aerotab-sync");
+            let backend =
+                crate::commands::sync::build_git_backend(crate::commands::sync::GitBackendSpec {
+                    repo_path: params["gitRepoPath"].as_str(),
+                    author_name: params["gitAuthorName"].as_str(),
+                    author_email: params["gitAuthorEmail"].as_str(),
+                    remote_url,
+                    remote_name: params["gitRemoteName"]
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("origin"),
+                    remote_branch: branch,
+                    remote_user: params["gitRemoteUser"].as_str(),
+                    remote_password: https_pw.as_deref(),
+                    remote_ssh_key: params["gitSshKeyPath"].as_str(),
+                    remote_ssh_passphrase: ssh_passphrase.as_deref(),
+                    remote_ssh_port: ssh_port,
+                    remote_auth,
+                    oauth_provider,
+                })?;
+            let blobs = backend
+                .preview_blobs()
+                .await
+                .map_err(|e| internal(e.to_string()))?;
+            Ok(json!({
+                "readOnly": true,
+                "objects": blobs.list_blobs("").await.map_err(|e| internal(e.to_string()))?.len()
+            }))
         } else if params["backend"] == "webdav" {
-            let url=params["webdavUrl"].as_str().filter(|s|s.starts_with("https://")).ok_or_else(||invalid_params("HTTPS WebDAV URL required"))?;
-            let backend=WebDavBackend::with_auth(url,params["webdavUser"].as_str().map(str::to_owned),crate::secret::get_secret("sync.webdav.password").ok());
-            let blobs=backend.list_blobs("").await.map_err(|e|internal(e.to_string()))?;Ok(json!({"readOnly":true,"objects":blobs.len()}))
-        } else { Err(invalid_params("Git or WebDAV required")) }
+            let url = params["webdavUrl"]
+                .as_str()
+                .filter(|s| s.starts_with("https://"))
+                .ok_or_else(|| invalid_params("HTTPS WebDAV URL required"))?;
+            let backend = WebDavBackend::with_auth(
+                url,
+                params["webdavUser"].as_str().map(str::to_owned),
+                crate::secret::get_secret("sync.webdav.password").ok(),
+            );
+            let blobs = backend
+                .list_blobs("")
+                .await
+                .map_err(|e| internal(e.to_string()))?;
+            Ok(json!({"readOnly": true, "objects": blobs.len()}))
+        } else {
+            Err(invalid_params("Git or WebDAV required"))
+        }
     });
     {
         let st = state.clone();

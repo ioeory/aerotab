@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { configureSyncEngineFromSettings, loadPersistedSyncSettings, applyPersistedAutoSync, ensureSyncEngineConfigured, bootstrapSyncEngine } from './syncConfig.ts';
+import { configureSyncEngineFromSettings, loadPersistedSyncSettings, applyPersistedAutoSync, ensureSyncEngineConfigured, bootstrapSyncEngine, inferGitAuthFromUrl } from './syncConfig.ts';
 import { syncTargetFingerprint } from './syncWizard.ts';
 test('incomplete first setup cannot bypass gates through existing engine or startup', async () => {
   const value={backend:'git',gitRepoPath:'/mock/local',setupVersion:3,firstSyncApproved:false,autoSyncEnabled:true};
@@ -72,4 +72,39 @@ test('S3 and Drive bootstrap dispatch distinct configure RPCs without inline cre
     assert.equal(calls.at(-1)[1].master_password, 'master');
     assert.equal(calls.at(-1)[1].secret_access_key, undefined);
   }
+});
+
+test('inferGitAuthFromUrl detects https, ssh, and empty urls accurately', () => {
+  assert.equal(inferGitAuthFromUrl('https://github.com/u/repo.git'), 'https');
+  assert.equal(inferGitAuthFromUrl('http://git.local/u/repo.git'), 'https');
+  assert.equal(inferGitAuthFromUrl('git@github.com:u/repo.git'), 'ssh');
+  assert.equal(inferGitAuthFromUrl('ssh://git@git.example:2222/u/repo.git'), 'ssh');
+  assert.equal(inferGitAuthFromUrl(''), 'none');
+  assert.equal(inferGitAuthFromUrl('/local/path/repo'), 'none');
+});
+
+test('Git config with only gitRemoteUrl bootstraps on aerotab-sync without forcing oauth2 user', async () => {
+  const calls = [];
+  const settings = { backend: 'git', gitRemoteUrl: 'https://github.com/u/sync.git' };
+  const rpc = {
+    async call(method, params) {
+      calls.push([method, params]);
+      if (method === 'settings.get') return { value: settings };
+      if (method === 'sync.status') return { configured: false };
+      if (method === 'secret.hasMaster') return { has: true };
+      if (method === 'secret.getMaster') {
+        return { secret: params.account === 'sync.git.https' ? 'ghp_token' : 'master_pw' };
+      }
+      return {};
+    },
+  };
+  const boot = await bootstrapSyncEngine(rpc);
+  assert.equal(boot, 'configured');
+  const gitCall = calls.find(([m]) => m === 'sync.configureGit');
+  assert.ok(gitCall);
+  assert.equal(gitCall[1].repo_path, undefined);
+  assert.equal(gitCall[1].remote_branch, 'aerotab-sync');
+  assert.equal(gitCall[1].remote_auth, 'https');
+  assert.equal(gitCall[1].remote_user, '');
+  assert.equal(gitCall[1].remote_password, 'ghp_token');
 });

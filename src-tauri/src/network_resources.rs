@@ -151,7 +151,7 @@ impl NetworkResourceStore {
     /// Pass the application data directory. Never use the settings DB or export via Appearance.
     pub fn open(dir: impl AsRef<Path>) -> Result<Self> {
         Ok(Self {
-            db: sled::open(dir.as_ref().join("network-resources.sled"))?,
+            db: crate::sled_snapshot::open_lean(dir.as_ref().join("network-resources.sled"))?,
             lock: Arc::new(Mutex::new(())),
         })
     }

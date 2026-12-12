@@ -93,7 +93,7 @@ pub struct Folder {
 }
 impl NotesStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, String> {
-        let db = sled::open(path).map_err(|e| e.to_string())?;
+        let db = crate::sled_snapshot::open_lean(path).map_err(|e| e.to_string())?;
         Self::from_db(&db)
     }
     pub fn from_db(db: &sled::Db) -> Result<Self, String> {

@@ -56,10 +56,9 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { SESSIONS_CLOSING, type SessionsClosingDetail } from '../lib/sessionLifecycle';
   import { scheduleTerminalTeardown } from '../lib/terminalTeardown';
-  import { Terminal } from '@xterm/xterm';
-  import { FitAddon } from '@xterm/addon-fit';
-  import { WebLinksAddon } from '@xterm/addon-web-links';
-  import { SearchAddon } from '@xterm/addon-search';
+  import type { Terminal } from '@xterm/xterm';
+  import type { FitAddon } from '@xterm/addon-fit';
+  import type { SearchAddon } from '@xterm/addon-search';
   import { X, ChevronUp, ChevronDown, CaseSensitive, Regex, Upload, Download, Info, FolderOpen, Copy, ClipboardPaste, ScanText, Search, Eraser, Columns2, Rows2, Maximize2, RotateCw, ExternalLink } from '@lucide/svelte';
   import type { RpcClient } from '../lib/rpc';
   import { b64decode, b64encode } from '../lib/rpc';
@@ -1118,6 +1117,13 @@
       return;
     }
     const bindShared = opts.bindSharedListeners !== false;
+    const [{ Terminal }, { FitAddon }, { WebLinksAddon }, { SearchAddon }] = await Promise.all([
+      import('@xterm/xterm'),
+      import('@xterm/addon-fit'),
+      import('@xterm/addon-web-links'),
+      import('@xterm/addon-search'),
+    ]);
+    if (destroyed || !host) return;
     term = new Terminal({
       fontFamily: cfg.fontFamily,
       fontSize: cfg.fontSize + sessionFontDelta,

@@ -27,7 +27,8 @@ struct ConfigureWebDavParams {
 struct ConfigureGitParams {
     #[serde(default = "default_sync_protocol")]
     protocol: u32,
-    repo_path: String,
+    #[serde(default)]
+    repo_path: Option<String>,
     master_password: String,
     #[serde(default)]
     device_id: Option<Uuid>,
@@ -65,6 +66,91 @@ struct ConfigureGitParams {
     oauth_provider: Option<String>,
 }
 
+pub(super) struct GitBackendSpec<'a> {
+    pub repo_path: Option<&'a str>,
+    pub author_name: Option<&'a str>,
+    pub author_email: Option<&'a str>,
+    pub remote_url: Option<&'a str>,
+    pub remote_name: &'a str,
+    pub remote_branch: &'a str,
+    pub remote_user: Option<&'a str>,
+    pub remote_password: Option<&'a str>,
+    pub remote_ssh_key: Option<&'a str>,
+    pub remote_ssh_passphrase: Option<&'a str>,
+    pub remote_ssh_port: Option<u16>,
+    pub remote_auth: Option<&'a str>,
+    pub oauth_provider: Option<&'a str>,
+}
+
+pub(super) fn build_git_backend(spec: GitBackendSpec<'_>) -> Result<GitBackend, RpcError> {
+    use crate::sync::backends::git::{
+        align_git_remote_url, default_git_repo_path, GitRemoteTransport,
+    };
+    let transport = match spec.remote_auth {
+        Some("ssh") => GitRemoteTransport::Ssh,
+        Some("https") => GitRemoteTransport::Https,
+        _ if spec.oauth_provider.is_some()
+            || spec.remote_password.is_some_and(|s| !s.is_empty()) =>
+        {
+            GitRemoteTransport::Https
+        }
+        _ if spec.remote_ssh_key.is_some_and(|s| !s.is_empty()) => GitRemoteTransport::Ssh,
+        _ => GitRemoteTransport::Unspecified,
+    };
+    let aligned_url = spec
+        .remote_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|u| align_git_remote_url(u, transport, spec.remote_ssh_port));
+    let resolved_path = match spec.repo_path.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => std::path::PathBuf::from(custom),
+        None => default_git_repo_path(aligned_url.as_deref(), spec.remote_branch),
+    };
+    let mut backend =
+        GitBackend::open_or_init(resolved_path).map_err(|e| internal(e.to_string()))?;
+    if let (Some(name), Some(email)) = (
+        spec.author_name.filter(|s| !s.trim().is_empty()),
+        spec.author_email.filter(|s| !s.trim().is_empty()),
+    ) {
+        backend = backend.with_author(name, email);
+    }
+    if let Some(url) = aligned_url.as_deref() {
+        backend = backend
+            .with_remote(spec.remote_name, url, spec.remote_branch)
+            .map_err(|e| internal(e.to_string()))?;
+        if let Some(provider) = spec.oauth_provider.filter(|s| !s.is_empty()) {
+            let prov = parse_oauth_provider(provider)?;
+            if let Some(token) = oauth::load_token(prov).map_err(|e| internal(e.to_string()))? {
+                let (user, pass) = oauth_https_credentials(prov, token);
+                backend = backend.with_https_auth(user, pass);
+            } else {
+                return Err(invalid_params(
+                    "OAuth token missing; complete device sign-in first",
+                ));
+            }
+        } else if let Some(pw) = spec.remote_password.filter(|s| !s.is_empty()) {
+            // Empty username delegates to git.rs host-based default (`x-access-token` / `oauth2` / `git`).
+            let user = spec
+                .remote_user
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("");
+            backend = backend.with_https_auth(user, pw);
+        }
+        if transport == GitRemoteTransport::Ssh {
+            if let Some(key) = spec.remote_ssh_key.map(str::trim).filter(|s| !s.is_empty()) {
+                backend = backend.with_ssh_key(
+                    key,
+                    spec.remote_ssh_passphrase
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                );
+            }
+        }
+    }
+    Ok(backend)
+}
+
 pub(super) fn default_sync_protocol() -> u32 {
     3
 }
@@ -73,7 +159,7 @@ fn default_remote_name() -> String {
     "origin".into()
 }
 fn default_remote_branch() -> String {
-    "master".into()
+    "aerotab-sync".into()
 }
 
 #[derive(Debug, Deserialize)]
@@ -251,53 +337,21 @@ pub(super) fn register_sync(dispatcher: &Dispatcher, state: Arc<AppState>) {
                 let _operation = st.sync_operation.lock().await;
                 let p: ConfigureGitParams =
                     serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
-                let mut backend =
-                    GitBackend::open_or_init(&p.repo_path).map_err(|e| internal(e.to_string()))?;
-                if let (Some(name), Some(email)) = (p.author_name, p.author_email) {
-                    backend = backend.with_author(name, email);
-                }
-                if let Some(url) = p.remote_url.as_ref() {
-                    use crate::sync::backends::git::{align_git_remote_url, GitRemoteTransport};
-                    let transport = match p.remote_auth.as_deref() {
-                        Some("ssh") => GitRemoteTransport::Ssh,
-                        Some("https") => GitRemoteTransport::Https,
-                        _ if p.oauth_provider.is_some()
-                            || p.remote_password.as_ref().is_some_and(|s| !s.is_empty()) =>
-                        {
-                            GitRemoteTransport::Https
-                        }
-                        _ if p.remote_ssh_key.is_some() => GitRemoteTransport::Ssh,
-                        _ => GitRemoteTransport::Unspecified,
-                    };
-                    let url = align_git_remote_url(url, transport, p.remote_ssh_port);
-                    backend = backend
-                        .with_remote(&p.remote_name, &url, &p.remote_branch)
-                        .map_err(|e| internal(e.to_string()))?;
-                    if let Some(ref provider) = p.oauth_provider {
-                        let prov = parse_oauth_provider(provider)?;
-                        if let Some(token) =
-                            oauth::load_token(prov).map_err(|e| internal(e.to_string()))?
-                        {
-                            let (user, pass) = oauth_https_credentials(prov, token);
-                            backend = backend.with_https_auth(user, pass);
-                        } else {
-                            return Err(invalid_params(
-                                "OAuth token missing; complete device sign-in first",
-                            ));
-                        }
-                    } else if let Some(pw) = p.remote_password.filter(|s| !s.is_empty()) {
-                        let user = p
-                            .remote_user
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or_else(|| "oauth2".into());
-                        backend = backend.with_https_auth(user, pw);
-                    }
-                    if let Some(key) = p.remote_ssh_key.filter(|s| !s.is_empty()) {
-                        if transport == GitRemoteTransport::Ssh {
-                            backend = backend.with_ssh_key(key, p.remote_ssh_passphrase);
-                        }
-                    }
-                }
+                let backend = build_git_backend(GitBackendSpec {
+                    repo_path: p.repo_path.as_deref(),
+                    author_name: p.author_name.as_deref(),
+                    author_email: p.author_email.as_deref(),
+                    remote_url: p.remote_url.as_deref(),
+                    remote_name: &p.remote_name,
+                    remote_branch: &p.remote_branch,
+                    remote_user: p.remote_user.as_deref(),
+                    remote_password: p.remote_password.as_deref(),
+                    remote_ssh_key: p.remote_ssh_key.as_deref(),
+                    remote_ssh_passphrase: p.remote_ssh_passphrase.as_deref(),
+                    remote_ssh_port: p.remote_ssh_port,
+                    remote_auth: p.remote_auth.as_deref(),
+                    oauth_provider: p.oauth_provider.as_deref(),
+                })?;
                 let configured_backend = backend.clone();
                 let target = backend.target_identity();
                 let blobs: Arc<dyn BlobStore> = Arc::new(backend.clone());
@@ -687,7 +741,7 @@ pub(super) fn register_sync(dispatcher: &Dispatcher, state: Arc<AppState>) {
                 Ok(json!({"worktreeBytes": total, "gitBytes": null, "totalBytes": total,
                     "opBytes": ops.iter().map(|f| f.size).sum::<u64>(), "opFiles": ops.len(),
                     "snapshotBytes": snaps.iter().map(|f| f.size).sum::<u64>(), "snapshotFiles": snaps.len(),
-                    "commits": null, "historyRewriteAllowed": false, "scope": "remote listed payload bytes"}))
+                    "commits": null, "autoSquashThreshold": null, "historyRewriteAllowed": false, "scope": "remote listed payload bytes"}))
             }
         });
     }
@@ -1221,6 +1275,13 @@ pub(super) async fn run_sync_now_cycle(
                 .confirm_uploaded()
                 .await
                 .map_err(|e| internal(e.to_string()))?;
+        }
+        match g.maybe_auto_squash().await {
+            Ok(true) => tracing::info!("git sync: auto-squashed history to 1 commit"),
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(error = %e, "git sync: auto-squash skipped; will retry next cycle");
+            }
         }
     }
     Ok((results, bridge_notes))

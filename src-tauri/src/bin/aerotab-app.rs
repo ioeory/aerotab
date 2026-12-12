@@ -98,6 +98,36 @@ fn disable_native_webview_context_menus(window: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "windows"))]
 fn disable_native_webview_context_menus(_window: &tauri::WebviewWindow) {}
 
+/// Hint Chromium/WebView2 to trim V8/Blink/Skia caches while minimized or hidden to tray.
+#[cfg(target_os = "windows")]
+fn set_webview_memory_target_low(window: &tauri::WebviewWindow, low: bool) {
+    static WEBVIEW_MEMORY_LOW: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    if WEBVIEW_MEMORY_LOW.swap(low, std::sync::atomic::Ordering::AcqRel) == low {
+        return;
+    }
+    let _ = window.with_webview(move |platform| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows_core::Interface;
+        if let Ok(core) = unsafe { platform.controller().CoreWebView2() } {
+            if let Ok(v19) = core.cast::<ICoreWebView2_19>() {
+                let level = if low {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                } else {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                };
+                let _ = unsafe { v19.SetMemoryUsageTargetLevel(level) };
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_webview_memory_target_low(_window: &tauri::WebviewWindow, _low: bool) {}
+
 /// Windows focus guard.
 ///
 /// Root cause chain (verified live on Win11 with GUI thread probes):
@@ -662,6 +692,7 @@ fn reveal_main_window(app: &tauri::AppHandle) -> Result<(), String> {
     let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
         return Ok(());
     };
+    set_webview_memory_target_low(&window, false);
     if !window.is_visible().unwrap_or(true) {
         window.show().map_err(|e| e.to_string())?;
     }
@@ -1351,6 +1382,7 @@ async fn local_extract(
 
 fn restore_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        set_webview_memory_target_low(&window, false);
         if let Err(e) = window.show() {
             tracing::warn!(error = %e, "failed to show main window from tray");
         }
@@ -1368,6 +1400,7 @@ fn hide_main_window(app: &tauri::AppHandle) {
         if let Err(e) = window.hide() {
             tracing::warn!(error = %e, "failed to hide main window to tray");
         }
+        set_webview_memory_target_low(&window, true);
     }
 }
 
@@ -1407,6 +1440,7 @@ fn spawn_minimize_to_tray_watcher(app: tauri::AppHandle) {
                 if let Err(e) = window.unminimize() {
                     tracing::warn!(error = %e, "failed to clear minimized state after tray hide");
                 }
+                set_webview_memory_target_low(&window, true);
             }
         }
     });
@@ -1540,6 +1574,12 @@ fn main() {
         // SAFETY: set_var is single-threaded here, before any threads spawn.
         unsafe {
             std::env::set_var("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "FF0b0d12");
+            if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+                std::env::set_var(
+                    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                    "--num-raster-threads=1 --disable-background-networking --disable-gpu-shader-disk-cache --js-flags=--max-old-space-size=256",
+                );
+            }
         }
     }
 
@@ -1787,6 +1827,11 @@ fn main() {
                     let _ = window.emit("aerotab:window-focus", *focused);
                 }
             }
+            if let WindowEvent::Resized(size) = event {
+                if let Some(webview) = window.app_handle().get_webview_window(MAIN_WINDOW_LABEL) {
+                    set_webview_memory_target_low(&webview, size.width == 0 && size.height == 0);
+                }
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<DesktopWindowState>();
                 let behavior = state.window_behavior();
@@ -1794,6 +1839,9 @@ fn main() {
                     api.prevent_close();
                     if let Err(e) = window.hide() {
                         tracing::warn!(error = %e, "failed to hide closing window to tray");
+                    }
+                    if let Some(webview) = window.app_handle().get_webview_window(MAIN_WINDOW_LABEL) {
+                        set_webview_memory_target_low(&webview, true);
                     }
                 } else if !state.close_authorized.swap(false, std::sync::atomic::Ordering::AcqRel) {
                     api.prevent_close();
