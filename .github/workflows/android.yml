@@ -82,8 +82,8 @@ jobs:
           for abi in arm64-v8a x86_64; do
             so="apps/mobile/core/build/rust/jniLibs/$abi/libaerotab_mobile_ffi.so"
             test -f "$so"
-            readelf -l "$so"
-            readelf -l "$so" | awk '/LOAD/ { align = $NF; if (strtonum(align) < 16384) { print "BAD ALIGN:", align; exit 1 } }'
+            readelf -lW "$so"
+            readelf -lW "$so" | awk '/LOAD/ { align = $NF; if (strtonum(align) < 16384) { print "BAD ALIGN:", align; exit 1 } }'
           done
       - name: Upload Debug APK
         uses: actions/upload-artifact@v7

@@ -191,6 +191,7 @@ class FileSession(
             )
             notifier.finish(notifId, "Uploaded $fileName", "Saved to $remoteDest")
             refresh()
+            Unit
         }.onFailure { err ->
             _error.value = err.message
             notifier.finish(notifId, "Upload failed", err.message ?: "Error")

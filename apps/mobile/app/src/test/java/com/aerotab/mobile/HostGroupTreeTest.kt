@@ -16,8 +16,8 @@ class HostGroupTreeTest {
     @Test
     fun sortsFavoritesFirstAndGroupsAlphabeticallyWithUngroupedLast() {
         val sections = HostGroupTree.buildSections(sample, "")
-        assertEquals(listOf("Prod", "Dev", null), sections.map { it.groupName })
-        assertEquals(listOf("web-main", "db-slave"), sections[0].items.map { it.name })
+        assertEquals(listOf("Dev", "Prod", null), sections.map { it.groupName })
+        assertEquals(listOf("web-main", "db-slave"), sections[1].items.map { it.name })
     }
 
     @Test

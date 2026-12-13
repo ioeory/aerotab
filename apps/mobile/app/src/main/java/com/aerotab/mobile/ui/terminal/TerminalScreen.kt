@@ -171,7 +171,7 @@ fun TerminalScreen(
                     }
                 }
                 is SessionState.Ended, is SessionState.Failed -> {
-                    val label = if (st is SessionState.Ended) "[session ended]" else "[failed: ${st.error}]"
+                    val label = if (st is SessionState.Failed) "[failed: ${st.error}]" else "[session ended]"
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -179,7 +179,7 @@ fun TerminalScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                         ) {
                             Text(label, fontSize = 12.sp)
                             TextButton(onClick = { activeSession.reconnect() }) { Text("Reconnect") }
