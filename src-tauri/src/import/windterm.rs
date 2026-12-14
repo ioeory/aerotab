@@ -226,6 +226,7 @@ fn map_windterm_object(obj: &Value) -> Option<ImportCandidate> {
                     port: if port == 0 { 3389 } else { port },
                     ssh_profile_id: None,
                     local_bind_port: 0,
+                    ..Default::default()
                 };
                 (
                     "rdp".into(),
@@ -252,6 +253,7 @@ fn map_windterm_object(obj: &Value) -> Option<ImportCandidate> {
                     port: if port == 0 { 5900 } else { port },
                     ssh_profile_id: None,
                     local_bind_port: 0,
+                    ..Default::default()
                 };
                 (
                     "vnc".into(),

@@ -93,10 +93,9 @@ pub(super) fn register_resources(dispatcher: &Dispatcher, state: Arc<AppState>) 
                     .as_bool()
                     .ok_or_else(|| invalid_params("dirty required"))?;
                 let store = st
-                    .notes
-                    .lock()
+                    .get_or_open_notes()
                     .await
-                    .clone()
+                    .map_err(internal)?
                     .ok_or_else(|| internal("notes store unavailable"))?;
                 store
                     .edit_state(owner.to_string(), dirty)
@@ -118,10 +117,9 @@ pub(super) fn register_resources(dispatcher: &Dispatcher, state: Arc<AppState>) 
             async move {
                 let _operation = st.sync_operation.lock().await;
                 let store = st
-                    .notes
-                    .lock()
+                    .get_or_open_notes()
                     .await
-                    .clone()
+                    .map_err(internal)?
                     .ok_or_else(|| internal("notes store not configured"))?;
                 let ids = require_profiles(&st)
                     .await?
@@ -153,10 +151,9 @@ pub(super) fn register_resources(dispatcher: &Dispatcher, state: Arc<AppState>) 
             let st = st.clone();
             async move {
                 let service = st
-                    .scripts
-                    .lock()
+                    .get_or_open_scripts()
                     .await
-                    .clone()
+                    .map_err(internal)?
                     .ok_or_else(|| internal("scripts store not configured"))?;
                 if method == "scripts.put" {
                     if let Some(script_val) = params.get("script") {
@@ -241,7 +238,11 @@ pub(super) fn register_resources(dispatcher: &Dispatcher, state: Arc<AppState>) 
         dispatcher.register(method, move |params: Value| {
             let st = st.clone();
             async move {
-                let store = st.network_resources.lock().await.clone().ok_or_else(|| internal("network resource store not configured"))?;
+                let store = st
+                    .get_or_open_network_resources()
+                    .await
+                    .map_err(internal)?
+                    .ok_or_else(|| internal("network resource store not configured"))?;
                 let id = || -> Result<Uuid, RpcError> { serde_json::from_value(params.get("id").cloned().unwrap_or(Value::Null)).map_err(|e| invalid_params(e.to_string())) };
                 match method {
                     "proxy.list" => serde_json::to_value(store.list_proxies().map_err(|e| internal(e.to_string()))?).map_err(|e| internal(e.to_string())),
@@ -417,10 +418,9 @@ pub(super) fn register_profiles(dispatcher: &Dispatcher, state: Arc<AppState>) {
                         .filter(|_| !ssh.inherit.iter().any(|field| field == "proxy_id"))
                     {
                         let network = st
-                            .network_resources
-                            .lock()
+                            .get_or_open_network_resources()
                             .await
-                            .clone()
+                            .map_err(internal)?
                             .ok_or_else(|| internal("proxy store not configured"))?;
                         if network
                             .get_proxy(id)
@@ -456,14 +456,14 @@ pub(super) fn register_profiles(dispatcher: &Dispatcher, state: Arc<AppState>) {
                     &load_effective_catalog(&st).await?,
                     p.id,
                 ));
-                if let Some(notes) = st.notes.lock().await.clone() {
+                if let Some(notes) = st.get_or_open_notes().await.map_err(internal)? {
                     dependencies.extend(
                         notes
                             .profile_references(&p.id.to_string())
                             .map_err(|e| internal(e.to_string()))?,
                     );
                 }
-                if let Some(scripts) = st.scripts.lock().await.clone() {
+                if let Some(scripts) = st.get_or_open_scripts().await.map_err(internal)? {
                     dependencies.extend(
                         scripts
                             .store
@@ -471,7 +471,7 @@ pub(super) fn register_profiles(dispatcher: &Dispatcher, state: Arc<AppState>) {
                             .map_err(|e| internal(e.to_string()))?,
                     );
                 }
-                if let Some(network) = st.network_resources.lock().await.clone() {
+                if let Some(network) = st.get_or_open_network_resources().await.map_err(internal)? {
                     dependencies.extend(
                         network
                             .profile_dependents(p.id)

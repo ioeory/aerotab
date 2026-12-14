@@ -94,7 +94,7 @@ pub fn set_event_sink(sink: AppEventSink) {
     let _ = EVENT_SINK.set(sink);
 }
 
-fn emit_app_event(event: &str, payload: Value) -> bool {
+pub(crate) fn emit_app_event(event: &str, payload: Value) -> bool {
     if let Some(sink) = EVENT_SINK.get() {
         sink(event, payload);
         true
@@ -111,6 +111,7 @@ mod maintenance_commands;
 mod projection;
 
 mod profiles;
+mod remote_desktop;
 mod session;
 mod settings;
 mod sftp;
@@ -126,6 +127,7 @@ pub use ssh_helpers::mcp_run_command;
 use profiles::{
     register_known_hosts, register_profiles, register_resources, register_secret, require_profiles,
 };
+use remote_desktop::register_remote_desktop;
 use session::register_sessions;
 use settings::{register_plugins, register_settings, require_settings};
 use sftp::{register_sftp, register_ssh_stats};
@@ -181,6 +183,8 @@ pub struct AppState {
     pub known_hosts: Mutex<Option<KnownHosts>>,
     /// Persistent connection-profile store. Configured via `profile.configure`.
     pub profiles: Mutex<Option<ProfileStore>>,
+    /// Base data directory for lazily opened optional stores (`notes`, `scripts`, `network_resources`).
+    pub data_dir: Mutex<Option<std::path::PathBuf>>,
     pub notes: Mutex<Option<crate::notes::NotesStore>>,
     pub scripts: Mutex<Option<Arc<crate::scripts::ScriptsService>>>,
     pub mcp_batches: crate::mcp::batch::BatchRuntime,
@@ -223,6 +227,10 @@ pub struct AppState {
     pub native_terminals: crate::native_terminal::NativeTerminalRegistry,
     /// Native terminal engines (VT state in Rust, binary frames to the webview).
     pub terminal_engines: crate::terminal::engine::TerminalEngineRegistry,
+    /// Managed built-in RDP/VNC sidecar sessions.
+    pub remote_desktop: crate::remote_session::RemoteDesktopManager,
+    /// True when hosted by `aerotab-web` (disables local drive sharing, host audio, external viewer).
+    pub web_mode: AtomicBool,
 }
 
 /// Set the parent window HWND. Called once from the Tauri desktop shell after
@@ -299,6 +307,62 @@ impl SessionChannel {
 impl AppState {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
+    }
+
+    pub async fn get_or_open_notes(&self) -> Result<Option<crate::notes::NotesStore>, String> {
+        if let Some(store) = self.notes.lock().await.clone() {
+            return Ok(Some(store));
+        }
+        let Some(dir) = self.data_dir.lock().await.clone() else {
+            return Ok(None);
+        };
+        let mut guard = self.notes.lock().await;
+        if let Some(store) = guard.clone() {
+            return Ok(Some(store));
+        }
+        let opened =
+            crate::notes::NotesStore::open(dir.join("notes")).map_err(|e| e.to_string())?;
+        *guard = Some(opened.clone());
+        Ok(Some(opened))
+    }
+
+    pub async fn get_or_open_scripts(
+        &self,
+    ) -> Result<Option<Arc<crate::scripts::ScriptsService>>, String> {
+        if let Some(service) = self.scripts.lock().await.clone() {
+            return Ok(Some(service));
+        }
+        let Some(dir) = self.data_dir.lock().await.clone() else {
+            return Ok(None);
+        };
+        let mut guard = self.scripts.lock().await;
+        if let Some(service) = guard.clone() {
+            return Ok(Some(service));
+        }
+        let store =
+            crate::scripts::ScriptsStore::open(dir.join("scripts")).map_err(|e| e.to_string())?;
+        let service = Arc::new(crate::scripts::ScriptsService::new(store));
+        *guard = Some(service.clone());
+        Ok(Some(service))
+    }
+
+    pub async fn get_or_open_network_resources(
+        &self,
+    ) -> Result<Option<crate::network_resources::NetworkResourceStore>, String> {
+        if let Some(store) = self.network_resources.lock().await.clone() {
+            return Ok(Some(store));
+        }
+        let Some(dir) = self.data_dir.lock().await.clone() else {
+            return Ok(None);
+        };
+        let mut guard = self.network_resources.lock().await;
+        if let Some(store) = guard.clone() {
+            return Ok(Some(store));
+        }
+        let opened = crate::network_resources::NetworkResourceStore::open(&dir)
+            .map_err(|e| e.to_string())?;
+        *guard = Some(opened.clone());
+        Ok(Some(opened))
     }
 }
 
@@ -394,6 +458,7 @@ pub fn register_all(dispatcher: &Dispatcher, state: Arc<AppState>) {
     register_tunnel(dispatcher, state.clone());
     register_oauth(dispatcher, state.clone());
     register_remote(dispatcher, state.clone());
+    register_remote_desktop(dispatcher, state.clone());
     register_settings(dispatcher, state.clone());
     register_vault(dispatcher, state.clone());
     register_terminal(dispatcher, state.clone());

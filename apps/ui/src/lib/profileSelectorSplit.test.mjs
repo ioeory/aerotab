@@ -117,13 +117,15 @@ test('picker split bindings open the selected saved profile only and consume rep
   assert.equal(key('j', { isComposing: true }), false);
   hotkeys.setBindings('split-down', []);
   assert.equal(key('k'), false, 'clearing a binding disables it without a fallback');
-  for (const item of [{ kind: 'profile', profile: { ...profile, kind: 'rdp' } }, { kind: 'shell' }, { kind: 'ssh-config' }]) {
+  navItems[0] = { kind: 'profile', profile: { ...profile, kind: 'rdp' } };
+  assert.equal(key('j'), true);
+  for (const item of [{ kind: 'shell' }, { kind: 'ssh-config' }]) {
     navItems[0] = item;
     assert.equal(key('j'), false);
   }
   await Promise.resolve();
-  assert.deepEqual(calls, [[profile, 'row', 'after'], [profile, 'col', 'after'], [profile, 'row', 'before'], [profile, 'col', 'before']]);
-  assert.deepEqual(recent, ['saved']);
+  assert.deepEqual(calls, [[profile, 'row', 'after'], [profile, 'col', 'after'], [profile, 'row', 'before'], [profile, 'col', 'before'], [{ ...profile, kind: 'rdp' }, 'row', 'after']]);
+  assert.deepEqual(recent, ['saved', 'saved']);
 });
 
 test('menu arrows wrap, Home/End focus endpoints and Escape/Tab close only the menu', () => {

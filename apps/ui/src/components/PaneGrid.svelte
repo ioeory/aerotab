@@ -2,7 +2,9 @@
   import { GripVertical, Maximize2, Minimize2, X } from '@lucide/svelte';
   import { onDestroy, onMount, tick } from 'svelte';
   import PaneNodeView from './PaneNodeView.svelte';
+  import RemoteDesktopPane from './RemoteDesktopPane.svelte';
   import TerminalPane from './TerminalPane.svelte';
+  import { isDesktopRuntime } from '../lib/webCapabilities';
   import { tabs, type Tab } from '../lib/tabs.svelte';
   import { dispatchFitAllPanes, dispatchFocusPane } from '../lib/focusPane';
   import {
@@ -17,7 +19,7 @@
   import { i18n } from '../lib/i18n.svelte';
   import type { PaneDropSide } from '../lib/tabs.svelte';
   import type { RpcClient } from '../lib/rpc';
-  import { closeSessionsInBackground } from '../lib/sessionClose';
+  import { closeSessionsInBackground, markRemoteSession } from '../lib/sessionClose';
   import { notifySessionsClosing } from '../lib/sessionLifecycle';
 
   /**
@@ -42,6 +44,9 @@
     tabVisible?: boolean;
     onError?: (msg: string) => void;
     onAiTroubleshoot?: (id: string, text: string, evidence?: import('../lib/aiTroubleshoot').TroubleshootEvidenceTarget) => void;
+    onRequestVaultUnlock?: () => void;
+    onOpenRemoteExternal?: (pane: import('../lib/types').SessionMeta) => void;
+    onReconnectRemote?: (pane: import('../lib/types').SessionMeta, opts?: { overrideIgnoreCert?: boolean; password?: string }) => Promise<void>;
   }
 
   let {
@@ -57,6 +62,9 @@
     tabVisible = true,
     onError,
     onAiTroubleshoot,
+    onRequestVaultUnlock,
+    onOpenRemoteExternal,
+    onReconnectRemote,
   }: Props = $props();
 
   let gridEl: HTMLDivElement | null = $state(null);
@@ -157,8 +165,12 @@
 
   function closePane(sessionId: string, ev: Event) {
     ev.stopPropagation();
+    const targetPane = tab.panes.find((p) => p.id === sessionId);
     const result = tabs.removePane(tab.id, sessionId);
     if (!result) return;
+    if (targetPane && (targetPane.kind === 'Rdp' || targetPane.kind === 'Vnc')) {
+      markRemoteSession(sessionId);
+    }
     notifySessionsClosing([sessionId]);
     closeSessionsInBackground(rpc, [sessionId]);
   }
@@ -204,10 +216,10 @@
         // mousedown default steal IME focus after activation.
         // Leave buttons, inputs, and drag chrome alone.
         if (event.button !== 0) return;
-        if (!event.currentTarget.querySelector('.terminal-host [data-terminal-view-backend="webview"]')) return;
+        if (!event.currentTarget.querySelector('.terminal-host [data-terminal-view-backend="webview"], [data-remote-session]')) return;
         const target = event.target;
         if (!(target instanceof Element) || !event.currentTarget.contains(target)) return;
-        if (target.closest('button, input, textarea, a, .pane-drag-handle')) return;
+        if (target.closest('button, input, textarea, select, a, .pane-drag-handle')) return;
         event.preventDefault();
       }}
     >
@@ -257,12 +269,35 @@
           <div class="h-full flex flex-col items-center justify-center gap-3 p-6 text-center" role="status">
             <div class="font-medium">{pane.title}</div>
             <div class="text-[var(--color-fg-muted)]">{i18n.t(pane.connection.status === 'connecting' ? 'terminal.connecting' : 'terminal.connectionFailed')}</div>
-            {#if pane.connection.error}<p class="text-[var(--color-danger)] text-sm break-all max-w-lg">{pane.connection.error}</p>{/if}
-            <div class="flex gap-2">
+            {#if pane.connection.error}<p class="text-[var(--color-danger)] text-sm break-all max-w-lg">{pane.connection.error.replace(/^VAULT_LOCKED:\s*/, '')}</p>{/if}
+            <div class="flex flex-wrap justify-center gap-2">
+              {#if pane.connection.status === 'failed' && pane.connection.error?.startsWith('VAULT_LOCKED:') && onRequestVaultUnlock}
+                <button class="btn-primary" onclick={onRequestVaultUnlock}>{i18n.t('vault.unlockPromptSubmit')}</button>
+              {/if}
               {#if pane.connection.status === 'failed'}<button class="btn-secondary" onclick={() => onRetryProfile?.(pane)}>{i18n.t('terminal.reconnect')}</button>{/if}
+              {#if pane.connection.status === 'failed' && (pane.kind === 'Rdp' || pane.kind === 'Vnc') && isDesktopRuntime() && onOpenRemoteExternal}
+                <button class="btn-secondary" onclick={() => onOpenRemoteExternal(pane)}>{i18n.t('remote.openExternal')}</button>
+              {/if}
               <button class="btn-secondary" onclick={(e) => closePane(pane.id, e)}>{i18n.t('pane.closePane')}</button>
             </div>
           </div>
+        {:else if pane.kind === 'Rdp' || pane.kind === 'Vnc'}
+          <RemoteDesktopPane
+            session={pane}
+            {rpc}
+            active={focused && tabVisible}
+            visible={!hidden && tabVisible}
+            inMultiPane={tab.panes.length > 1}
+            onActivate={() => {
+              if (!tabVisible || hidden) return;
+              tabs.focusPane(tab.id, pane.id);
+              requestAnimationFrame(() => dispatchFocusPane(pane.id));
+            }}
+            onClose={() => closePane(pane.id, new Event('close'))}
+            onOpenExternal={onOpenRemoteExternal ? () => onOpenRemoteExternal(pane) : undefined}
+            {onRequestVaultUnlock}
+            onReconnect={onReconnectRemote ? (opts) => onReconnectRemote(pane, opts) : undefined}
+          />
         {:else}
         <TerminalPane
           {rpc}

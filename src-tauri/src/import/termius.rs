@@ -267,6 +267,7 @@ fn map_host(
                 port,
                 ssh_profile_id: None,
                 local_bind_port: 0,
+                ..Default::default()
             };
             let profile = build_profile(
                 name.clone(),

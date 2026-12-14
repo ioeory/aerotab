@@ -11,14 +11,35 @@ export interface TerminalSnapshotEnvelope {
   bytes: number[];
 }
 
+export interface RemotePaneMeta {
+  kind: 'rdp' | 'vnc';
+  profileId: string;
+  host: string;
+  port: number;
+  wsPort?: number;
+  wsToken?: string;
+  scaleMode: 'dynamic' | 'fit' | 'actual';
+  rdpAudio: boolean;
+  ignoreCert: boolean;
+  preferExternal?: boolean;
+}
+
+export interface RemoteDriveShare {
+  name: string;
+  path: string;
+  read_only: boolean;
+}
+
 export interface SessionMeta {
   id: string;
-  kind: 'LocalShell' | 'Ssh' | 'Serial' | string;
+  kind: 'LocalShell' | 'Ssh' | 'Serial' | 'Rdp' | 'Vnc' | string;
   title: string;
   /** Frontend-only connection placeholder; never a backend session id. */
   connection?: { status: 'connecting' | 'failed'; error?: string };
-  /** Frontend-only source profile id for reopening/splitting SSH panes. */
+  /** Frontend-only source profile id for reopening/splitting SSH/RDP/VNC panes. */
   profileId?: string;
+  /** Frontend-only remote desktop metadata for built-in RDP/VNC panes. */
+  remote?: RemotePaneMeta;
   /** Frontend-only inline SSH profile for quick-connect / ssh_config panes. */
   sshProfile?: SshProfileSpec;
   /** Frontend-only shell command metadata for duplicate splits. */
@@ -141,6 +162,14 @@ export interface RemoteDesktopSpec {
   /** Optional SSH profile used for `-L` tunnel before launching the viewer. */
   ssh_profile_id?: string | null;
   local_bind_port?: number;
+  username?: string;
+  domain?: string;
+  password?: string | null;
+  vault_entry_id?: string | null;
+  ignore_cert?: boolean;
+  rdp_audio?: boolean;
+  scale_mode?: 'dynamic' | 'fit' | 'actual';
+  prefer_external?: boolean;
 }
 
 interface StoredProfileBase {

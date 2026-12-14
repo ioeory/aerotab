@@ -30,7 +30,9 @@ impl From<serde_json::Error> for ProfileError {
 }
 
 /// Remote desktop target (RDP or VNC), optionally reached via SSH tunnel.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Never store plaintext passwords or OS-specific local drive paths here because
+/// profiles sync verbatim across devices when Config Sync is enabled.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RemoteDesktopSpec {
     pub host: String,
     #[serde(default = "default_rdp_port")]
@@ -38,12 +40,65 @@ pub struct RemoteDesktopSpec {
     /// When set, a local `-L` forward is opened through this SSH profile id.
     #[serde(default)]
     pub ssh_profile_id: Option<Uuid>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub local_bind_port: u16,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub domain: String,
+    /// Optional password saved directly on the profile (empty/None when using Vault or prompting).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    /// Reference to a Password entry in `VaultStore`.
+    #[serde(default)]
+    pub vault_entry_id: Option<String>,
+    /// Explicitly bypass TLS/X.509 certificate verification when connecting.
+    #[serde(default)]
+    pub ignore_cert: bool,
+    /// Enable RDP audio playback (RDPSND). Ignored for VNC.
+    #[serde(default = "default_true")]
+    pub rdp_audio: bool,
+    /// Scaling strategy: `"dynamic"` | `"fit"` | `"actual"`.
+    #[serde(default = "default_scale_mode")]
+    pub scale_mode: String,
+    /// Prefer launching an external OS viewer instead of the built-in pane.
+    #[serde(default)]
+    pub prefer_external: bool,
+}
+
+impl Default for RemoteDesktopSpec {
+    fn default() -> Self {
+        Self {
+            host: String::new(),
+            port: default_rdp_port(),
+            ssh_profile_id: None,
+            local_bind_port: 0,
+            username: String::new(),
+            domain: String::new(),
+            password: None,
+            vault_entry_id: None,
+            ignore_cert: false,
+            rdp_audio: true,
+            scale_mode: default_scale_mode(),
+            prefer_external: false,
+        }
+    }
 }
 
 fn default_rdp_port() -> u16 {
     3389
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_scale_mode() -> String {
+    "dynamic".to_string()
+}
+
+fn is_zero(v: &u16) -> bool {
+    *v == 0
 }
 
 /// Connection profile variants (`#[serde(tag)]` wire format).
@@ -121,7 +176,11 @@ pub fn vault_dependents(profiles: &[Profile], id: &str) -> Vec<String> {
     }
     profiles
         .iter()
-        .filter(|p| matches!(&p.spec, ProfileKind::Ssh { ssh } if uses(ssh, id)))
+        .filter(|p| match &p.spec {
+            ProfileKind::Ssh { ssh } => uses(ssh, id),
+            ProfileKind::Rdp { rdp } => rdp.vault_entry_id.as_deref() == Some(id),
+            ProfileKind::Vnc { spec } => spec.vault_entry_id.as_deref() == Some(id),
+        })
         .map(|p| format!("{} ({})", p.name, p.id))
         .collect()
 }
@@ -173,4 +232,75 @@ pub fn resolve_jump_references(
             .push(resolve_jump_references(hop, profiles, path)?);
     }
     Ok(resolved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_desktop_spec_deserializes_legacy_json_with_safe_defaults() {
+        let legacy = r#"{"host":"10.0.0.5","port":5901,"ssh_profile_id":null,"local_bind_port":0}"#;
+        let spec: RemoteDesktopSpec = serde_json::from_str(legacy).unwrap();
+        assert_eq!(spec.host, "10.0.0.5");
+        assert_eq!(spec.port, 5901);
+        assert_eq!(spec.username, "");
+        assert_eq!(spec.domain, "");
+        assert_eq!(spec.vault_entry_id, None);
+        assert!(!spec.ignore_cert);
+        assert!(spec.rdp_audio);
+        assert_eq!(spec.scale_mode, "dynamic");
+        assert!(!spec.prefer_external);
+    }
+
+    #[test]
+    fn vault_dependents_includes_rdp_and_vnc_profiles() {
+        let rdp_id = Uuid::new_v4();
+        let vnc_id = Uuid::new_v4();
+        let profiles = vec![
+            Profile {
+                schema_version: 1,
+                id: rdp_id,
+                name: "WinBox".into(),
+                group: None,
+                tags: vec![],
+                note: None,
+                icon: None,
+                favorite: false,
+                spec: ProfileKind::Rdp {
+                    rdp: RemoteDesktopSpec {
+                        host: "win.internal".into(),
+                        vault_entry_id: Some("v-rdp".into()),
+                        ..Default::default()
+                    },
+                },
+            },
+            Profile {
+                schema_version: 1,
+                id: vnc_id,
+                name: "LinuxVnc".into(),
+                group: None,
+                tags: vec![],
+                note: None,
+                icon: None,
+                favorite: false,
+                spec: ProfileKind::Vnc {
+                    spec: RemoteDesktopSpec {
+                        host: "vnc.internal".into(),
+                        port: 5900,
+                        vault_entry_id: Some("v-vnc".into()),
+                        ..Default::default()
+                    },
+                },
+            },
+        ];
+        assert_eq!(
+            vault_dependents(&profiles, "v-rdp"),
+            vec![format!("WinBox ({rdp_id})")]
+        );
+        assert_eq!(
+            vault_dependents(&profiles, "v-vnc"),
+            vec![format!("LinuxVnc ({vnc_id})")]
+        );
+    }
 }

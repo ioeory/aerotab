@@ -27,7 +27,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             curl git pkg-config build-essential \
-            libssl-dev libudev-dev \
+            libssl-dev libudev-dev libasound2-dev \
             libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
             file wget patchelf
           apt-get install -y --no-install-recommends -t bookworm-backports \
@@ -36,10 +36,16 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      - name: Stage remote desktop sidecar
+        run: |
+          cargo build -p aerotab-remote
+          mkdir -p src-tauri/bin
+          cp target/debug/aerotab-remote-helper "src-tauri/bin/aerotab-remote-helper-$(rustc -vV | awk '/^host:/{print $2}')"
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --features desktop -- -D warnings
       - run: cargo clippy -p aerotab-core --no-default-features --bin aerotab-web -- -D warnings
-      - run: cargo test --lib --features desktop -- --test-threads=1
+      - run: cargo test -p aerotab-shared -p aerotab-remote -- --test-threads=1
+      - run: cargo test -p aerotab-core --lib --features desktop -- --test-threads=1
 
   rust:
     name: Rust (${{ matrix.os }})
@@ -57,6 +63,15 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install pkg-config
       - uses: Swatinem/rust-cache@v2
+      - name: Stage remote desktop sidecar
+        shell: bash
+        run: |
+          cargo build -p aerotab-remote
+          mkdir -p src-tauri/bin
+          triple="$(rustc -vV | awk '/^host:/{print $2}')"
+          ext=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
+          cp "target/debug/aerotab-remote-helper${ext}" "src-tauri/bin/aerotab-remote-helper-${triple}${ext}"
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --features desktop -- -D warnings
       # windows-latest: test binary fails to load (STATUS_ENTRYPOINT_NOT_FOUND / DLL chain).
@@ -126,7 +141,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libssl-dev pkg-config libudev-dev \
+            libssl-dev pkg-config libudev-dev libasound2-dev \
             libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
             libwebkit2gtk-4.1-dev file wget patchelf
       - name: macOS deps
@@ -142,6 +157,24 @@ jobs:
       - name: Build UI
         working-directory: apps/ui
         run: npm install --no-audit --no-fund && npm run build
+      - name: Build and stage remote desktop sidecar
+        shell: bash
+        run: |
+          triple="${{ matrix.rust_target }}"
+          if [[ -z "$triple" ]]; then
+            triple="$(rustc -vV | awk '/^host:/{print $2}')"
+          fi
+          ext=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
+          if [[ -n "${{ matrix.rust_target }}" ]]; then
+            cargo build --release --target "$triple" -p aerotab-remote
+            src="target/${triple}/release/aerotab-remote-helper${ext}"
+          else
+            cargo build --release -p aerotab-remote
+            src="target/release/aerotab-remote-helper${ext}"
+          fi
+          mkdir -p src-tauri/bin
+          cp "$src" "src-tauri/bin/aerotab-remote-helper-${triple}${ext}"
       - name: Build deb
         if: matrix.bundle == 'deb' || matrix.bundle == 'deb-arm64'
         working-directory: src-tauri
@@ -252,7 +285,7 @@ jobs:
             rust cargo \
             webkit2gtk-4.1 gtk3 \
             libappindicator-gtk3 librsvg \
-            libsoup3 openssl xdotool \
+            libsoup3 openssl xdotool alsa-lib \
             nodejs npm patchelf libarchive zstd
       - name: Install tauri-cli
         run: |

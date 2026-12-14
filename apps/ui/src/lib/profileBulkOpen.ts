@@ -4,6 +4,8 @@ import type { RpcClient } from './rpc';
 import { withRpcTimeout } from './rpcTimeout';
 import { profileEndpointLabel } from './profileMeta';
 import { tabs } from './tabs.svelte';
+import { markRemoteSession } from './sessionClose';
+import { isDesktopRuntime } from './webCapabilities';
 import type { SessionMeta, StoredProfile } from './types';
 
 export const BULK_OPEN_CONFIRM_THRESHOLD = 4;
@@ -96,21 +98,67 @@ async function maybeConfirmMany(
   return true;
 }
 
-/** Open each profile in its own tab (SSH pane or system remote viewer). */
+async function openRemoteSession(
+  rpc: RpcClient,
+  p: StoredProfile & ({ kind: 'rdp' } | { kind: 'vnc' }),
+): Promise<SessionMeta> {
+  const spec = p.kind === 'rdp' ? p.rdp : p.vnc;
+  const res = await rpc.call<{
+    id: string;
+    kind: string;
+    host: string;
+    port: number;
+    ws_port?: number;
+    ws_token?: string;
+  }>('remoteDesktop.openProfile', { profile_id: p.id });
+  markRemoteSession(res.id);
+  const kind = p.kind === 'rdp' ? 'Rdp' : 'Vnc';
+  return {
+    id: res.id,
+    kind,
+    title: p.name,
+    profileId: p.id,
+    remote: {
+      kind: p.kind,
+      profileId: p.id,
+      host: res.host,
+      port: res.port,
+      wsPort: res.ws_port,
+      wsToken: res.ws_token,
+      scaleMode: spec.scale_mode ?? 'dynamic',
+      rdpAudio: p.kind === 'rdp' ? (spec.rdp_audio ?? true) : false,
+      ignoreCert: !!spec.ignore_cert,
+      preferExternal: !!spec.prefer_external,
+    },
+  };
+}
+
+/** Open each profile in its own tab (SSH/RDP/VNC pane or desktop external fallback). */
 export async function openProfilesEachInNewTab(
   list: StoredProfile[],
   deps: ProfileBulkOpenDeps,
 ): Promise<void> {
   const { rpc, onError } = deps;
   const sshList = list.filter((p) => p.kind === 'ssh');
-  const remoteList = list.filter((p) => p.kind === 'rdp' || p.kind === 'vnc');
+  const remoteList = list.filter((p): p is StoredProfile & ({ kind: 'rdp' } | { kind: 'vnc' }) => p.kind === 'rdp' || p.kind === 'vnc');
+  const desktop = isDesktopRuntime();
+  const externalRemote = desktop ? remoteList.filter((p) => !!(p.kind === 'rdp' ? p.rdp.prefer_external : p.vnc.prefer_external)) : [];
+  const builtinRemote = remoteList.filter((p) => !externalRemote.includes(p));
 
-  if (!(await maybeConfirmMany(sshList.length, deps))) return;
+  if (!(await maybeConfirmMany(sshList.length + builtinRemote.length, deps))) return;
 
   const remoteFailures: Extract<SshOpenOutcome, { ok: false }>[] = [];
-  for (const p of remoteList) {
+  for (const p of externalRemote) {
     try {
       await rpc.call('remote.openProfile', { profile_id: p.id });
+    } catch (e) {
+      remoteFailures.push({ ok: false, profile: p, error: (e as Error).message });
+    }
+  }
+  for (const p of builtinRemote) {
+    try {
+      const meta = await openRemoteSession(rpc, p);
+      tabs.add(meta);
     } catch (e) {
       remoteFailures.push({ ok: false, profile: p, error: (e as Error).message });
     }
@@ -138,7 +186,7 @@ export async function openProfilesEachInNewTab(
   reportBulkOpenResult(openedCount, list.length, failures, deps);
 }
 
-/** Open SSH profiles in one tab (split panes); RDP/VNC via system viewer. */
+/** Open profiles in one tab (split panes); desktop external-preferred RDP/VNC opens separately. */
 export async function openProfilesInSameTab(
   list: StoredProfile[],
   deps: ProfileBulkOpenDeps,
@@ -147,43 +195,54 @@ export async function openProfilesInSameTab(
   const { rpc, onError } = deps;
   const tabTarget = options?.tabTarget ?? 'active';
   const sshList = list.filter((p) => p.kind === 'ssh');
-  const remoteList = list.filter((p) => p.kind === 'rdp' || p.kind === 'vnc');
+  const remoteList = list.filter((p): p is StoredProfile & ({ kind: 'rdp' } | { kind: 'vnc' }) => p.kind === 'rdp' || p.kind === 'vnc');
+  const desktop = isDesktopRuntime();
+  const externalRemote = desktop ? remoteList.filter((p) => !!(p.kind === 'rdp' ? p.rdp.prefer_external : p.vnc.prefer_external)) : [];
+  const builtinRemote = remoteList.filter((p) => !externalRemote.includes(p));
   if (sshList.length === 0 && remoteList.length === 0) return;
 
-  if (!(await maybeConfirmMany(sshList.length, deps))) return;
+  if (!(await maybeConfirmMany(sshList.length + builtinRemote.length, deps))) return;
 
   const remoteFailures: Extract<SshOpenOutcome, { ok: false }>[] = [];
-  for (const p of remoteList) {
+  const openedRemotePanes: SessionMeta[] = [];
+  let externalOpenedCount = 0;
+  for (const p of externalRemote) {
     try {
       await rpc.call('remote.openProfile', { profile_id: p.id });
+      externalOpenedCount += 1;
     } catch (e) {
       remoteFailures.push({ ok: false, profile: p, error: (e as Error).message });
     }
   }
-  if (sshList.length === 0) {
-    reportBulkOpenResult(
-      remoteList.length - remoteFailures.length,
-      list.length,
-      remoteFailures,
-      deps,
-    );
-    return;
+  for (const p of builtinRemote) {
+    try {
+      openedRemotePanes.push(await openRemoteSession(rpc, p));
+    } catch (e) {
+      remoteFailures.push({ ok: false, profile: p, error: (e as Error).message });
+    }
   }
 
-  const outcomes = await openSshProfilesParallel(rpc, sshList);
-  const opened = outcomes.filter((o): o is Extract<SshOpenOutcome, { ok: true }> => o.ok).map((o) => o.meta);
+  const outcomes = sshList.length > 0 ? await openSshProfilesParallel(rpc, sshList) : [];
+  const opened = [
+    ...openedRemotePanes,
+    ...outcomes.filter((o): o is Extract<SshOpenOutcome, { ok: true }> => o.ok).map((o) => o.meta),
+  ];
   const failures = [
     ...remoteFailures,
     ...outcomes.filter((o): o is Extract<SshOpenOutcome, { ok: false }> => !o.ok),
   ];
 
   if (opened.length === 0) {
+    if (externalOpenedCount > 0) {
+      reportBulkOpenResult(externalOpenedCount, list.length, failures, deps);
+      return;
+    }
     const detail = failures.map(formatFailureLine).slice(0, 8).join('\n');
-    onError(detail || 'SSH open failed');
+    onError(detail || 'Open failed');
     return;
   }
 
-  const tabTitle = opened.length === 1 ? opened[0]!.title : `SSH ×${opened.length}`;
+  const tabTitle = opened.length === 1 ? opened[0]!.title : `Workspace ×${opened.length}`;
   const preferTabId = tabTarget === 'new' ? undefined : tabs.activeId;
   const tab = tabs.addSessionsInTab(opened, tabTitle, preferTabId);
   if (!tab) {
@@ -191,5 +250,5 @@ export async function openProfilesInSameTab(
     return;
   }
 
-  reportBulkOpenResult(opened.length + (remoteList.length - remoteFailures.length), list.length, failures, deps);
+  reportBulkOpenResult(opened.length + externalOpenedCount, list.length, failures, deps);
 }

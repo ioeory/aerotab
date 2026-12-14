@@ -115,6 +115,14 @@ esac
 
 echo "Building AeroTab${version:+ ${version}} .dmg (host=${host}${target:+ target=${target}}, bundles=${bundles})..."
 
+if [[ -n "${target}" ]]; then
+  cargo build --release --target "${target}" -p aerotab-remote
+else
+  cargo build --release -p aerotab-remote
+fi
+mkdir -p src-tauri/bin
+cp "${out_root}/aerotab-remote-helper" "src-tauri/bin/aerotab-remote-helper-${effective}"
+
 (
   cd src-tauri
   cargo tauri build "${tauri_args[@]}" "$@"

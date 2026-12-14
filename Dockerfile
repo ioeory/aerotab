@@ -22,11 +22,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
 COPY src-tauri ./src-tauri
 COPY tools/bench ./tools/bench
 COPY third_party/tao ./third_party/tao
 
-RUN cargo build --release --locked -p aerotab-core --no-default-features --bin aerotab-web
+RUN cargo build --release --locked -p aerotab-core --no-default-features --bin aerotab-web \
+ && cargo build --release --locked -p aerotab-remote --no-default-features --bin aerotab-remote-helper
 
 
 FROM debian:bookworm-slim AS runtime
@@ -44,9 +46,10 @@ RUN groupadd --gid 10001 aerotab \
  && chown -R 10001:10001 /data /app
 
 COPY --from=rust-builder /src/target/release/aerotab-web /usr/local/bin/aerotab-web
+COPY --from=rust-builder /src/target/release/aerotab-remote-helper /usr/local/bin/aerotab-remote-helper
 COPY --from=ui-builder /src/apps/ui/dist /app/ui/dist
 COPY docker/entrypoint.sh /usr/local/bin/aerotab-entrypoint.sh
-RUN chmod 0755 /usr/local/bin/aerotab-web /usr/local/bin/aerotab-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/aerotab-web /usr/local/bin/aerotab-remote-helper /usr/local/bin/aerotab-entrypoint.sh
 
 USER 10001:10001
 WORKDIR /app

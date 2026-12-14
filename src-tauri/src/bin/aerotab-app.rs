@@ -70,6 +70,7 @@ struct DesktopWindowState {
 struct WindowBehaviorSettings {
     tray_enabled: bool,
     tray_minimize_to_tray: bool,
+    needs_transparency: bool,
 }
 
 impl DesktopWindowState {
@@ -123,6 +124,16 @@ fn set_webview_memory_target_low(window: &tauri::WebviewWindow, low: bool) {
             }
         }
     });
+    if low {
+        unsafe {
+            let _ = windows_sys::Win32::System::Memory::SetProcessWorkingSetSizeEx(
+                windows_sys::Win32::System::Threading::GetCurrentProcess(),
+                usize::MAX,
+                usize::MAX,
+                0,
+            );
+        }
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -588,6 +599,19 @@ fn parse_window_behavior(value: serde_json::Value) -> WindowBehaviorSettings {
         .get("trayMinimizeToTray")
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
+    let opacity = obj
+        .get("opacity")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(100.0);
+    let acrylic = obj
+        .get("acrylic")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let vibrancy = obj
+        .get("vibrancy")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    out.needs_transparency = opacity < 99.5 || acrylic || vibrancy;
     out
 }
 
@@ -1565,6 +1589,22 @@ fn main() {
 
     tracing::info!(version = CORE_VERSION, "aerotab-app starting");
 
+    // Bound Tokio worker threads (default spawns 1 per logical core, e.g. 16 on
+    // desktop CPUs) to curb idle thread count and per-thread stack/arena memory.
+    let worker_threads = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 4))
+        .unwrap_or(4);
+    let _tokio_runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(worker_threads)
+        .max_blocking_threads(16)
+        .thread_name("aerotab-worker")
+        .enable_all()
+        .build()
+        .ok()
+        .inspect(|rt| {
+            tauri::async_runtime::set(rt.handle().clone());
+        });
+
     // WebView2 defaults to white while the page loads. Use the app shell
     // color so Win10 does not flash a bright surface behind `transparent:true`.
     // Translucent window mode still uses CSS on #root; this only affects the
@@ -1577,7 +1617,7 @@ fn main() {
             if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
                 std::env::set_var(
                     "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                    "--num-raster-threads=1 --disable-background-networking --disable-gpu-shader-disk-cache --js-flags=--max-old-space-size=256",
+                    "--num-raster-threads=1 --disable-background-networking --disable-gpu-shader-disk-cache --disable-features=msSmartScreenProtection,Translate --js-flags=--max-old-space-size=256",
                 );
             }
         }
@@ -1617,9 +1657,9 @@ fn main() {
                 if std::env::var_os("AEROTAB_NATIVE_HOST_SMOKE").is_none() && !(cfg!(debug_assertions) && (std::env::var_os("AEROTAB_NATIVE_UI_E2E").is_some() || (cfg!(target_os="windows") && std::env::var("AEROTAB_WINDOWS_NATIVE_UI_E2E").as_deref()==Ok("1")))) {
                     aerotab_core::migrate::migrate_app_data_if_needed(&data_dir);
                 }
-                *state.notes.lock().await = Some(aerotab_core::notes::NotesStore::open(data_dir.join("notes")).map_err(std::io::Error::other)?);
-                *state.scripts.lock().await = Some(Arc::new(aerotab_core::scripts::ScriptsService::new(aerotab_core::scripts::ScriptsStore::open(data_dir.join("scripts")).map_err(std::io::Error::other)?)));
-                *state.network_resources.lock().await = Some(aerotab_core::network_resources::NetworkResourceStore::open(&data_dir)?);
+                // Defer opening optional sled DBs (`notes`, `scripts`, `network_resources`)
+                // until first access to cut idle Private Commit and background flusher threads.
+                *state.data_dir.lock().await = Some(data_dir.clone());
                 let profiles_path = data_dir.join("profiles.sled");
                 let open_profiles = || aerotab_core::profile::ProfileStore::open(&profiles_path);
                 let profile_locked = open_profiles()
@@ -1750,7 +1790,10 @@ fn main() {
                 spawn_minimize_to_tray_watcher(app.handle().clone());
             }
             if app.get_webview_window(MAIN_WINDOW_LABEL).is_none() {
-                if let Some(win_cfg) = app.config().app.windows.first().cloned() {
+                if let Some(mut win_cfg) = app.config().app.windows.first().cloned() {
+                    // Only allocate a transparent DWM/ANGLE surface when the user actually
+                    // opted into translucency (opacity < 100%, acrylic, or vibrancy).
+                    win_cfg.transparent = tray_settings.needs_transparency;
                     WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?
                         .on_navigation(handle_webview_navigation)
                         .on_new_window(|url, _| {
@@ -1918,9 +1961,29 @@ fn main() {
                 let state = app.state::<AppRpc>().state.clone();
                 tauri::async_runtime::block_on(async {
                     // Exit (not tray minimize/hide) ends the manually unlocked session.
+                    state.remote_desktop.close_all(&state.tunnels).await;
                     if let Some(vault) = state.vault.lock().await.clone() { vault.lock().await; }
                     if let Some(service) = state.scripts.lock().await.clone() { service.shutdown().await; }
                 });
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_window_behavior;
+    use serde_json::json;
+
+    #[test]
+    fn parse_window_behavior_enables_transparency_only_when_needed() {
+        assert!(!parse_window_behavior(json!({})).needs_transparency);
+        assert!(!parse_window_behavior(json!({ "opacity": 100 })).needs_transparency);
+        assert!(parse_window_behavior(json!({ "opacity": 85 })).needs_transparency);
+        assert!(
+            parse_window_behavior(json!({ "opacity": 100, "acrylic": true })).needs_transparency
+        );
+        assert!(
+            parse_window_behavior(json!({ "opacity": 100, "vibrancy": true })).needs_transparency
+        );
+    }
 }

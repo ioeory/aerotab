@@ -178,7 +178,9 @@ pub(super) fn register_vault(dispatcher: &Dispatcher, state: Arc<AppState>) {
                         "auth",
                         &p.id,
                     ));
-                    if let Some(network) = st.network_resources.lock().await.clone() {
+                    if let Some(network) =
+                        st.get_or_open_network_resources().await.map_err(internal)?
+                    {
                         dependencies.extend(
                             network
                                 .vault_dependents(&p.id)

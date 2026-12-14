@@ -104,6 +104,7 @@ pub fn build_router(state: WebState) -> Router {
         .route("/rpc", post(handle_rpc))
         .route("/api/capabilities", get(handle_capabilities))
         .route("/ws/terminal/{id}", get(ws::terminal_ws))
+        .route("/ws/remote/{id}", get(ws::remote_ws))
         .route("/ws/events", get(ws::events_ws))
         .route("/api/sftp/{id}/download", get(sftp_http::download_file))
         .route("/api/sftp/{id}/upload", post(sftp_http::upload_file))

@@ -8,20 +8,28 @@ const MAX_CONCURRENT_CLOSES = 2;
 
 const closeQueue: string[] = [];
 const queuedIds = new Set<string>();
+const remoteSessionIds = new Set<string>();
 let closeInFlight = 0;
+
+/** Mark a session id as a built-in RDP/VNC remote helper so closes route to `remoteDesktop.close`. */
+export function markRemoteSession(id: string): void {
+  if (id) remoteSessionIds.add(id);
+}
 
 function drainCloseQueue(rpc: RpcClient): void {
   while (closeInFlight < MAX_CONCURRENT_CLOSES && closeQueue.length > 0) {
     const id = closeQueue.shift()!;
     queuedIds.delete(id);
+    const isRemote = remoteSessionIds.delete(id);
+    const method = isRemote ? 'remoteDesktop.close' : 'session.close';
     closeInFlight += 1;
     void withRpcTimeout(
-      rpc.call('session.close', { id }),
+      rpc.call(method, { id }),
       SESSION_CLOSE_TIMEOUT_MS,
-      `session.close ${id.slice(0, 8)}`,
+      `${method} ${id.slice(0, 8)}`,
     )
       .catch((err) => {
-        console.warn('session.close', err);
+        console.warn(method, err);
       })
       .finally(() => {
         closeInFlight -= 1;

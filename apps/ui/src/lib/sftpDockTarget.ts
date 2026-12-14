@@ -7,7 +7,7 @@ export interface DockProfileCacheEntry {
 }
 
 export function isSshPane(pane: SessionMeta | undefined): boolean {
-  if (!pane) return false;
+  if (!pane || pane.kind === 'Rdp' || pane.kind === 'Vnc') return false;
   return pane.kind === 'Ssh' || !!pane.sshProfile || !!pane.profileId;
 }
 

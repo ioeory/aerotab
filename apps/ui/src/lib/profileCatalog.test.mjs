@@ -100,6 +100,9 @@ test('remote drafts apply tunnel edits and keep protocol defaults without SSH au
     assert.equal('ssh' in saved, false);
     draft.remoteSshProfileId = ''; draft.localBindPort = '';
     assert.equal(api.profileFromEditorDraft(draft, 'id')[kind].ssh_profile_id, null);
+    const zeroDraft = api.profileToEditorDraft({ id: 'id', name: 'remote', kind, [kind]: { host: 'h', port: 1234, ssh_profile_id: null, local_bind_port: 0 } });
+    assert.equal(zeroDraft.localBindPort, '');
+    assert.equal(api.profileFromEditorDraft(zeroDraft, 'id')[kind].local_bind_port, undefined);
   }
 });
 test('new and duplicated drafts retain defaults and remote direct configuration', () => {
@@ -109,6 +112,30 @@ test('new and duplicated drafts retain defaults and remote direct configuration'
   const saved = api.profileFromEditorDraft(draft, 'new-id');
   assert.equal(saved.id, 'new-id');
   assert.deepEqual(saved.vnc, { host: 'localhost', port: 5900, ssh_profile_id: null, local_bind_port: undefined });
+
+  const rdpDraft = api.profileToEditorDraft(undefined, 'win');
+  rdpDraft.kind = 'rdp'; rdpDraft.host = '10.0.0.10'; rdpDraft.port = 3389;
+  rdpDraft.remoteUsername = 'Admin'; rdpDraft.remoteDomain = 'CORP';
+  rdpDraft.remoteAuthMode = 'vault'; rdpDraft.remoteVaultEntryId = 'v-1'; rdpDraft.remotePassword = 'ignored';
+  rdpDraft.remoteIgnoreCert = true; rdpDraft.rdpAudio = false; rdpDraft.remoteScaleMode = 'fit'; rdpDraft.remotePreferExternal = true;
+  const rdpSaved = api.profileFromEditorDraft(rdpDraft, 'rdp-1');
+  assert.deepEqual(rdpSaved.rdp, {
+    host: '10.0.0.10', port: 3389, ssh_profile_id: null, local_bind_port: undefined,
+    username: 'Admin', domain: 'CORP', vault_entry_id: 'v-1',
+    ignore_cert: true, rdp_audio: false, scale_mode: 'fit', prefer_external: true,
+  });
+
+  const vncPwDraft = api.profileToEditorDraft({
+    id: 'vnc-1',
+    name: 'VNC Direct',
+    kind: 'vnc',
+    vnc: { host: '192.168.1.65', port: 5901, password: 'vnc-secret' },
+  });
+  assert.equal(vncPwDraft.remoteAuthMode, 'password');
+  assert.equal(vncPwDraft.remotePassword, 'vnc-secret');
+  const vncPwSaved = api.profileFromEditorDraft(vncPwDraft, 'vnc-1');
+  assert.equal(vncPwSaved.vnc.password, 'vnc-secret');
+  assert.equal(vncPwSaved.vnc.vault_entry_id, undefined);
 });
 const profiles = [{ id: 'a', group: 'prod', favorite: true }, { id: 'b', group: 'prod/web' }, { id: 'c', group: 'production' }, { id: 'd', group: null }];
 test('group scope includes descendants but not similarly prefixed paths', () => {

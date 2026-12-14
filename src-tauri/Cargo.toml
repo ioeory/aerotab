@@ -66,6 +66,7 @@ axum-server = { version = "0.7", default-features = false, features = ["tls-rust
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 subtle = "2"
 tokio-util = "0.7"
+tokio-tungstenite = "0.29"
 
 tauri = { version = "2", optional = true , features = ["tray-icon"] }
 tauri-plugin-updater = { version = "2", optional = true }
@@ -83,7 +84,7 @@ wat = "1"
 # Raw FFI (no trait bounds ⇒ immune to the `windows` crate version split between
 # our 0.58 and tauri's newer windows-core). The focus guard subclass in
 # aerotab-app uses this.
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Ime", "Win32_UI_HiDpi", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Shell"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Ime", "Win32_UI_HiDpi", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_UI_Shell"] }
 webview2-com = "0.38"
 windows-core = "0.61"
 windows = { version = "0.58", features = [

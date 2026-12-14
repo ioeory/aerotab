@@ -3,6 +3,7 @@
   import type { RpcClient } from '../lib/rpc';
   import { i18n } from '../lib/i18n.svelte';
   import { selectApproval } from '../lib/mcpApprovalQueue';
+  import { listenTauriEvent } from '../lib/tauriBridge';
   let { rpc }: { rpc: RpcClient } = $props();
   interface Plan { id: string; digest: string; script_name: string; command: string; scriptDigest: string; targets: {profile_id:string;target:string}[]; concurrency:number }
   let plans = $state<Plan[]>([]);
@@ -17,15 +18,35 @@
     let stopped = false;
     let loading = false;
     async function refresh() {
-      if (loading) return;
+      if (loading || stopped) return;
       loading = true;
       try { const pending = await rpc.call<Plan[]>('mcp.batchPending', {}); if (!stopped) { plans = pending; if (!busy) current = selectApproval(current, pending); } }
       catch { /* Older/headless endpoints have no local approval UI. Fail closed. */ }
       finally { loading = false; }
     }
     void refresh();
-    const timer = setInterval(() => { void refresh(); }, 1500);
-    return () => { stopped = true; clearInterval(timer); };
+    let unlisten: (() => void) | null = null;
+    void listenTauriEvent('aerotab:mcp-batch-pending', () => { void refresh(); })
+      .then((fn) => {
+        if (stopped) fn?.();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    const onVisibility = () => {
+      if (!document.hidden) void refresh();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    // Event-driven push handles new batch approvals immediately; keep only a low-frequency
+    // visible-only fallback (15s) for web/headless transports without desktop events.
+    const timer = setInterval(() => {
+      if (!document.hidden) void refresh();
+    }, 15000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      unlisten?.();
+    };
   });
   async function decide(plan:Plan, approved:boolean) {
     if (busy) return;

@@ -62,9 +62,10 @@ pub const LOCAL_ONLY_SETTINGS_KEYS: &[&str] = &[
     "notes",
     "notes.",
     "recentProfiles",
-    // Local consent / diagnostics.
+    // Local consent / diagnostics / per-device remote drive paths.
     "sftp.directAgentConsent",
     "diagnostics.",
+    "remoteDesktop.drives.",
 ];
 
 /// Sub-fields of the `window` setting that describe transient per-device UI

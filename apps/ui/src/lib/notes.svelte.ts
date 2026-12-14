@@ -11,10 +11,36 @@ export class NotesStore {
   private editStatePending: Promise<unknown> = Promise.resolve();
   private heartbeat?: ReturnType<typeof setInterval>;
   private syncPoll?: ReturnType<typeof setInterval>;
-  constructor(public rpc: RpcClient) {
-    if (typeof window !== 'undefined') {
-      this.syncPoll = setInterval(() => { if (!this.dirty) void this.refresh().catch(() => {}); }, 3000);
+  private syncConsumers = 0;
+  private onVisibility?: () => void;
+  constructor(public rpc: RpcClient) {}
+  acquireSync(): () => void {
+    this.syncConsumers += 1;
+    if (this.syncConsumers === 1 && typeof window !== 'undefined') {
+      this.syncPoll = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (!this.dirty) void this.refresh().catch(() => {});
+      }, 5000);
+      if (typeof document !== 'undefined') {
+        this.onVisibility = () => {
+          if (!document.hidden && !this.dirty) void this.refresh().catch(() => {});
+        };
+        document.addEventListener('visibilitychange', this.onVisibility);
+      }
     }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.syncConsumers = Math.max(0, this.syncConsumers - 1);
+      if (this.syncConsumers === 0) {
+        if (this.syncPoll) { clearInterval(this.syncPoll); this.syncPoll = undefined; }
+        if (this.onVisibility && typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', this.onVisibility);
+          this.onVisibility = undefined;
+        }
+      }
+    };
   }
   private reportEditState(): Promise<unknown> {
     const dirty = Object.values(this.drafts).some(d => d.queue.dirty || d.status === 'error');

@@ -248,6 +248,8 @@ pub async fn call(
                 concurrency: args["concurrency"].as_u64().unwrap_or(2) as usize,
             },
         );
+        drop(plans);
+        let _ = crate::commands::emit_app_event("aerotab:mcp-batch-pending", json!({ "id": id }));
         audit(&id, "planned");
         // The command is shown only in the local UI; clients receive a digest and target snapshot.
         let mut result = public;

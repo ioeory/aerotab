@@ -121,13 +121,35 @@ pub fn merge_import_overwrite(
     out.group = import.group.clone();
     out.tags = import.tags.clone();
     out.note = import.note.clone();
-    if let (ProfileKind::Ssh { ssh: src }, ProfileKind::Ssh { ssh: dst }) =
-        (&import.spec, &mut out.spec)
-    {
-        dst.host = src.host.clone();
-        dst.port = src.port;
-        dst.user = src.user.clone();
-        dst.auth = src.auth.clone();
+    match (&import.spec, &mut out.spec) {
+        (ProfileKind::Ssh { ssh: src }, ProfileKind::Ssh { ssh: dst }) => {
+            dst.host = src.host.clone();
+            dst.port = src.port;
+            dst.user = src.user.clone();
+            dst.auth = src.auth.clone();
+        }
+        (ProfileKind::Rdp { rdp: src }, ProfileKind::Rdp { rdp: dst }) => {
+            dst.host = src.host.clone();
+            dst.port = src.port;
+            dst.ssh_profile_id = src.ssh_profile_id;
+            dst.local_bind_port = src.local_bind_port;
+            if !src.username.is_empty() {
+                dst.username = src.username.clone();
+            }
+            if !src.domain.is_empty() {
+                dst.domain = src.domain.clone();
+            }
+        }
+        (ProfileKind::Vnc { spec: src }, ProfileKind::Vnc { spec: dst }) => {
+            dst.host = src.host.clone();
+            dst.port = src.port;
+            dst.ssh_profile_id = src.ssh_profile_id;
+            dst.local_bind_port = src.local_bind_port;
+            if !src.username.is_empty() {
+                dst.username = src.username.clone();
+            }
+        }
+        _ => out.spec = import.spec.clone(),
     }
     apply_ssh_import_overrides(&mut out, user, auth);
     out

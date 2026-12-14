@@ -17,7 +17,11 @@
   let name = $state(''), parent = $state('');
   let selectedNote = $derived(store.snapshot.notes.find(note => note.id === selected));
   const isEmpty = $derived(!store.snapshot.notes.length && !store.snapshot.folders.length);
-  onMount(() => { void store.refresh().catch(report); });
+  onMount(() => {
+    void store.refresh().catch(report);
+    const releaseSync = store.acquireSync();
+    return () => { releaseSync(); };
+  });
   function report(error: unknown): void { onError(String(error)); }
   async function select(id: string): Promise<void> {
     // Retain unsaved drafts in the shared store if flushing fails; selection is not blocked.

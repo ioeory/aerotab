@@ -131,7 +131,7 @@ pub(super) async fn load_group_defaults(
 pub(super) async fn load_proxies(
     st: &AppState,
 ) -> Result<Vec<crate::network_resources::ProxyResource>, RpcError> {
-    match st.network_resources.lock().await.clone() {
+    match st.get_or_open_network_resources().await.map_err(internal)? {
         Some(store) => store.list_proxies().map_err(|e| internal(e.to_string())),
         None => Ok(vec![]),
     }
@@ -162,7 +162,7 @@ pub(super) async fn materialize_ssh_profile(
     let profiles = load_effective_catalog(st).await?;
     crate::profile_inheritance::validate_ssh_graph(&ssh, &profiles, &load_proxies(st).await?, None)
         .map_err(invalid_params)?;
-    let network = st.network_resources.lock().await.clone();
+    let network = st.get_or_open_network_resources().await.map_err(internal)?;
     let vault = st.vault.lock().await.clone();
     fn attach(
         ssh: &mut SshProfile,
@@ -478,6 +478,7 @@ pub(super) fn register_remote(dispatcher: &Dispatcher, state: Arc<AppState>) {
                         port: p.port,
                         ssh_profile_id: p.ssh_profile_id,
                         local_bind_port: p.local_bind_port,
+                        ..Default::default()
                     },
                 )
                 .await

@@ -12,9 +12,12 @@ function harness() {
   const tabs = new Function('$state', 'uuidv4', code + ';return tabs;')(x => x, () => `id-${++n}`);
   const calls = [], pending = [], errors = [], restored = [];
   let started = 0;
+  const openedRemote = [];
   const deps = { tabs, uuid: () => `id-${++n}`, onStart: () => started++, onError: e => errors.push(e), onConnected: s => restored.push(s),
-    rpc: { call(method, params) { calls.push({ method, params }); if (method === 'session.openSshProfile') return new Promise((resolve, reject) => pending.push({ resolve, reject })); return Promise.resolve(); } } };
-  return { deps, tabs, calls, pending, errors, restored, get started() { return started; } };
+    isDesktop: false,
+    onRemoteOpened: id => openedRemote.push(id),
+    rpc: { call(method, params) { calls.push({ method, params }); if (method === 'session.openSshProfile' || method === 'remoteDesktop.openProfile') return new Promise((resolve, reject) => pending.push({ resolve, reject })); return Promise.resolve(); } } };
+  return { deps, tabs, calls, pending, errors, restored, openedRemote, get started() { return started; } };
 }
 const p = { id: 'saved', name: 'Saved', kind: 'ssh', ssh: { host: 'old', auth: { password: 'stale' } } };
 const live = { id: 'live', kind: 'Ssh', title: 'Fresh' };
@@ -77,8 +80,35 @@ test('moving a connecting pane to another tab keeps the late session in its curr
   h.pending[0].resolve(live); assert.equal(await result, true);
   assert.deepEqual(other.panes.map(p => p.id), ['other', 'live']); assert.equal(h.calls.length, 1);
 });
-test('RDP and VNC stay external without connecting panes or workspace switch', async () => {
-  for (const kind of ['rdp', 'vnc']) { const h = harness(); assert.equal(await api.openProfileConnection({ ...p, kind }, undefined, h.deps), true); assert.equal(h.tabs.tabs.length, 0); assert.equal(h.started, 0); assert.equal(h.calls[0].method, 'remote.openProfile'); }
+test('RDP and VNC default to built-in pane (including splits), clean up orphan closes, and allow desktop external fallback', async () => {
+  for (const kind of ['rdp', 'vnc']) {
+    const h = harness();
+    const spec = { host: '10.0.0.9', port: kind === 'rdp' ? 3389 : 5900 };
+    const pRemote = { id: `remote-${kind}`, name: `Remote ${kind}`, kind, [kind]: spec };
+    const anchor = h.tabs.add({ id: 'ssh-1', kind: 'Ssh', title: 'SSH' });
+    const req = api.openProfileConnection(pRemote, { tabId: anchor.id, paneId: 'ssh-1', direction: 'row' }, h.deps);
+    assert.equal(h.started, 1);
+    assert.equal(h.calls[0].method, 'remoteDesktop.openProfile');
+    h.pending[0].resolve({ id: `live-${kind}`, kind, host: spec.host, port: spec.port, ws_port: 4000, ws_token: 'tok' });
+    assert.equal(await req, true);
+    assert.equal(h.tabs.tabs[0].panes.length, 2);
+    assert.deepEqual(h.openedRemote, [`live-${kind}`]);
+
+    // Orphan close during in-flight connect calls remoteDesktop.close.
+    const orphanReq = api.openProfileConnection(pRemote, undefined, h.deps);
+    const orphanTab = h.tabs.tabs.at(-1);
+    h.tabs.remove(orphanTab.id);
+    h.pending[1].resolve({ id: `orphan-${kind}`, kind, host: spec.host, port: spec.port });
+    assert.equal(await orphanReq, false);
+    assert.deepEqual(h.calls.at(-1), { method: 'remoteDesktop.close', params: { id: `orphan-${kind}` } });
+
+    // Desktop with prefer_external uses external viewer.
+    const ext = harness();
+    ext.deps.isDesktop = true;
+    assert.equal(await api.openProfileConnection({ id: 'ext', name: 'Ext', kind, [kind]: { ...spec, prefer_external: true } }, undefined, ext.deps), true);
+    assert.equal(ext.calls[0].method, 'remote.openProfile');
+    assert.equal(ext.started, 0);
+  }
 });
 test('pending panes cannot mount terminal RPC clients or receive broadcasts/closes', () => {
   assert.match(read('../components/PaneGrid.svelte'), /\{#if pane\.connection\}[\s\S]*?\{:else\}[\s\S]*?<TerminalPane/);

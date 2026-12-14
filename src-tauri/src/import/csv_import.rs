@@ -177,6 +177,7 @@ fn map_row(line_no: usize, cells: &[String], field_map: &HashMap<&str, usize>) -
                 port: port.unwrap_or(3389),
                 ssh_profile_id: None,
                 local_bind_port: 0,
+                ..Default::default()
             };
             (
                 "rdp".to_string(),
@@ -195,6 +196,7 @@ fn map_row(line_no: usize, cells: &[String], field_map: &HashMap<&str, usize>) -
                 port: port.unwrap_or(5900),
                 ssh_profile_id: None,
                 local_bind_port: 0,
+                ..Default::default()
             };
             (
                 "vnc".to_string(),

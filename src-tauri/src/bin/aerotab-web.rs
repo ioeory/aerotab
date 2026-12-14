@@ -288,6 +288,8 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let (dispatcher, core, _mcp) = init_core_state(&cfg.data_dir, &cfg.capabilities).await?;
+    core.web_mode
+        .store(true, std::sync::atomic::Ordering::Relaxed);
     let (events_tx, _) = broadcast::channel(256);
     {
         let tx = events_tx.clone();
@@ -296,6 +298,7 @@ async fn main() -> anyhow::Result<()> {
         }));
     }
 
+    let core_for_shutdown = core.clone();
     let web_state = WebState {
         core,
         dispatcher,
@@ -307,5 +310,39 @@ async fn main() -> anyhow::Result<()> {
 
     // Smoke-construct router before binding so route/param errors surface immediately.
     let _ = build_router(web_state.clone());
-    run_server(web_state, cfg.bind, tls).await
+    let server_res = tokio::select! {
+        res = run_server(web_state, cfg.bind, tls) => res,
+        _ = wait_shutdown_signal() => {
+            tracing::info!("shutdown signal received; closing active remote desktop helpers");
+            Ok(())
+        }
+    };
+    core_for_shutdown
+        .remote_desktop
+        .close_all(&core_for_shutdown.tunnels)
+        .await;
+    server_res
+}
+
+async fn wait_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let ctrl_c = tokio::signal::ctrl_c();
+        let mut sigterm =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = ctrl_c => {},
+            _ = async {
+                if let Some(ref mut s) = sigterm {
+                    s.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {},
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }

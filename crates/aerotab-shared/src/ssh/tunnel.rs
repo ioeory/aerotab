@@ -88,6 +88,17 @@ impl TunnelManager {
         known_hosts: Option<KnownHosts>,
         verifier: Option<Arc<dyn HostKeyVerifier>>,
     ) -> Result<TunnelMeta, SshError> {
+        self.open_with_transport(req, known_hosts, verifier, SshTransportSettings::default())
+            .await
+    }
+
+    pub async fn open_with_transport(
+        &self,
+        req: TunnelOpenRequest,
+        known_hosts: Option<KnownHosts>,
+        verifier: Option<Arc<dyn HostKeyVerifier>>,
+        transport: SshTransportSettings,
+    ) -> Result<TunnelMeta, SshError> {
         let id = Uuid::new_v4();
         let (shutdown_tx, shutdown_rx) = watch::channel(());
 
@@ -108,21 +119,36 @@ impl TunnelManager {
         };
 
         let task = match req.kind {
-            TunnelKind::Local => {
-                spawn_local_tunnel(req, known_hosts, verifier, &mut meta, shutdown_rx)
-                    .await
-                    .map_err(|e| SshError::Io(e.to_string()))?
-            }
-            TunnelKind::Remote => {
-                spawn_remote_tunnel(req, known_hosts, verifier, &mut meta, shutdown_rx)
-                    .await
-                    .map_err(|e| SshError::Io(e.to_string()))?
-            }
-            TunnelKind::Dynamic => {
-                spawn_dynamic_tunnel(req, known_hosts, verifier, &mut meta, shutdown_rx)
-                    .await
-                    .map_err(|e| SshError::Io(e.to_string()))?
-            }
+            TunnelKind::Local => spawn_local_tunnel(
+                req,
+                known_hosts,
+                verifier,
+                transport.clone(),
+                &mut meta,
+                shutdown_rx,
+            )
+            .await
+            .map_err(|e| SshError::Io(e.to_string()))?,
+            TunnelKind::Remote => spawn_remote_tunnel(
+                req,
+                known_hosts,
+                verifier,
+                transport,
+                &mut meta,
+                shutdown_rx,
+            )
+            .await
+            .map_err(|e| SshError::Io(e.to_string()))?,
+            TunnelKind::Dynamic => spawn_dynamic_tunnel(
+                req,
+                known_hosts,
+                verifier,
+                transport,
+                &mut meta,
+                shutdown_rx,
+            )
+            .await
+            .map_err(|e| SshError::Io(e.to_string()))?,
         };
 
         let running = RunningTunnel {
@@ -132,6 +158,13 @@ impl TunnelManager {
         };
         self.tunnels.lock().await.insert(id, running);
         Ok(meta)
+    }
+
+    pub async fn close_all(&self) {
+        let ids: Vec<Uuid> = self.tunnels.lock().await.keys().copied().collect();
+        for id in ids {
+            self.close(id).await;
+        }
     }
 
     pub async fn close(&self, id: Uuid) -> bool {
@@ -255,6 +288,7 @@ async fn spawn_local_tunnel(
     req: TunnelOpenRequest,
     known_hosts: Option<KnownHosts>,
     verifier: Option<Arc<dyn HostKeyVerifier>>,
+    transport: SshTransportSettings,
     meta: &mut TunnelMeta,
     mut shutdown: watch::Receiver<()>,
 ) -> Result<JoinHandle<()>, SshError> {
@@ -264,22 +298,17 @@ async fn spawn_local_tunnel(
     let profile = req.profile;
 
     let kh = known_hosts.clone();
-    let handle = connect_authenticated_custom(
-        &profile,
-        known_hosts,
-        SshTransportSettings::default(),
-        move |hop, _| {
-            TrustingClient::new(
-                format!("{}:{}", hop.host, hop.port),
-                kh.clone(),
-                false,
-                None,
-                false,
-                AgentSource::System,
-            )
-            .with_verifier(verifier.clone())
-        },
-    )
+    let handle = connect_authenticated_custom(&profile, known_hosts, transport, move |hop, _| {
+        TrustingClient::new(
+            format!("{}:{}", hop.host, hop.port),
+            kh.clone(),
+            false,
+            None,
+            false,
+            AgentSource::System,
+        )
+        .with_verifier(verifier.clone())
+    })
     .await
     .map_err(|e| SshError::Io(e.to_string()))?;
     let handle = Arc::new(Mutex::new(handle));
@@ -294,9 +323,17 @@ async fn spawn_local_tunnel(
 
     Ok(tokio::spawn(async move {
         let mut connections = tokio::task::JoinSet::new();
+        let mut health_tick = tokio::time::interval(std::time::Duration::from_secs(2));
+        health_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 _ = shutdown.changed() => break,
+                _ = health_tick.tick() => {
+                    if handle.lock().await.is_closed() {
+                        tracing::warn!(host = %remote_host, port = remote_port, "SSH tunnel underlying session closed; stopping listener");
+                        break;
+                    }
+                }
                 _ = connections.join_next(), if !connections.is_empty() => {},
                 accept = listener.accept(), if connections.len() < 256 => {
                     let Ok((tcp, _)) = accept else { continue };
@@ -321,6 +358,7 @@ async fn spawn_remote_tunnel(
     req: TunnelOpenRequest,
     known_hosts: Option<KnownHosts>,
     verifier: Option<Arc<dyn HostKeyVerifier>>,
+    transport: SshTransportSettings,
     meta: &mut TunnelMeta,
     mut shutdown: watch::Receiver<()>,
 ) -> Result<JoinHandle<()>, SshError> {
@@ -339,11 +377,8 @@ async fn spawn_remote_tunnel(
     let profile = req.profile;
     let kh = known_hosts.clone();
 
-    let mut handle = connect_authenticated_custom(
-        &profile,
-        known_hosts,
-        SshTransportSettings::default(),
-        |hop, is_final| {
+    let mut handle =
+        connect_authenticated_custom(&profile, known_hosts, transport, |hop, is_final| {
             let trusting = TrustingClient::new(
                 format!("{}:{}", hop.host, hop.port),
                 kh.clone(),
@@ -361,10 +396,9 @@ async fn spawn_remote_tunnel(
                     None
                 },
             }
-        },
-    )
-    .await
-    .map_err(|e| SshError::Io(e.to_string()))?;
+        })
+        .await
+        .map_err(|e| SshError::Io(e.to_string()))?;
 
     let bound_port = handle
         .tcpip_forward(&remote_bind_host, remote_bind_port as u32)
@@ -388,6 +422,7 @@ async fn spawn_dynamic_tunnel(
     req: TunnelOpenRequest,
     known_hosts: Option<KnownHosts>,
     verifier: Option<Arc<dyn HostKeyVerifier>>,
+    transport: SshTransportSettings,
     meta: &mut TunnelMeta,
     mut shutdown: watch::Receiver<()>,
 ) -> Result<JoinHandle<()>, SshError> {
@@ -395,22 +430,17 @@ async fn spawn_dynamic_tunnel(
     let profile = req.profile;
 
     let kh = known_hosts.clone();
-    let handle = connect_authenticated_custom(
-        &profile,
-        known_hosts,
-        SshTransportSettings::default(),
-        move |hop, _| {
-            TrustingClient::new(
-                format!("{}:{}", hop.host, hop.port),
-                kh.clone(),
-                false,
-                None,
-                false,
-                AgentSource::System,
-            )
-            .with_verifier(verifier.clone())
-        },
-    )
+    let handle = connect_authenticated_custom(&profile, known_hosts, transport, move |hop, _| {
+        TrustingClient::new(
+            format!("{}:{}", hop.host, hop.port),
+            kh.clone(),
+            false,
+            None,
+            false,
+            AgentSource::System,
+        )
+        .with_verifier(verifier.clone())
+    })
     .await
     .map_err(|e| SshError::Io(e.to_string()))?;
     let handle = Arc::new(Mutex::new(handle));

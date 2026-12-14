@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["crates/aerotab-shared", "src-tauri", "tools/bench"]
+members = ["crates/aerotab-shared", "crates/aerotab-remote", "src-tauri", "tools/bench"]
 exclude = ["third_party/tao", "apps/mobile/rust"]
 
 [workspace.package]
-version = "0.4.3"
+version = "0.4.4"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/ioe/aerotab"

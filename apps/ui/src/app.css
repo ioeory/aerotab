@@ -172,12 +172,19 @@ body[data-pane-drag-active] .terminal-surface {
 }
 
 /* When the Window section sets opacity below 100% it adds
- * `data-translucent="true"` to <body>. The chrome panels (sidebar/tabbar/
- * terminal area) all use opaque `bg-[var(--color-*)]` tailwind classes that
- * would cover the body's translucent fill — so we knock them out here. */
-body[data-translucent="true"] .bg-\[var\(--color-bg\)\],
-body[data-translucent="true"] .bg-\[var\(--color-panel\)\],
-body[data-translucent="true"] .bg-\[var\(--color-panel-2\)\] {
+ * `data-translucent="true"` to <body>. Keep translucency scoped strictly to the
+ * terminal viewport chain so the sidebar, tab bar, status bar, side panels,
+ * non-terminal workspaces, modals, and RDP/VNC panes remain 100% opaque. */
+body[data-translucent="true"] .resource-host {
+  background-color: var(--color-bg);
+}
+body[data-translucent="true"] .session-workspace,
+body[data-translucent="true"] .workbench,
+body[data-translucent="true"] .terminal-host,
+body[data-translucent="true"] .terminal-surface,
+body[data-translucent="true"] .terminal-surface .bg-\[var\(--color-bg\)\],
+body[data-translucent="true"] .terminal-surface .bg-\[var\(--color-panel\)\],
+body[data-translucent="true"] .terminal-surface .bg-\[var\(--color-panel-2\)\] {
   background-color: transparent !important;
 }
 

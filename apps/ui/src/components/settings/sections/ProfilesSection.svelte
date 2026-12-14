@@ -21,6 +21,8 @@
     upsertProfilesGroup,
   } from '../../../lib/profileGroupMove';
   import { tabs } from '../../../lib/tabs.svelte';
+  import { markRemoteSession } from '../../../lib/sessionClose';
+  import { isDesktopRuntime } from '../../../lib/webCapabilities';
   import { matchesProfileQuery, profileGroupName, sortProfiles, summarizeProfiles, displayGroupName, isUngroupedGroupKey } from '../../../lib/profileMeta';
   import {
     invertProfileSelection,
@@ -172,7 +174,38 @@
   async function connect(p: StoredProfile) {
     try {
       if (p.kind === 'rdp' || p.kind === 'vnc') {
-        await rpc.call('remote.openProfile', { profile_id: p.id });
+        const spec = p.kind === 'rdp' ? p.rdp : p.vnc;
+        if (isDesktopRuntime() && spec.prefer_external) {
+          await rpc.call('remote.openProfile', { profile_id: p.id });
+          return;
+        }
+        const res = await rpc.call<{
+          id: string;
+          kind: string;
+          host: string;
+          port: number;
+          ws_port?: number;
+          ws_token?: string;
+        }>('remoteDesktop.openProfile', { profile_id: p.id });
+        markRemoteSession(res.id);
+        tabs.add({
+          id: res.id,
+          kind: p.kind === 'rdp' ? 'Rdp' : 'Vnc',
+          title: p.name,
+          profileId: p.id,
+          remote: {
+            kind: p.kind,
+            profileId: p.id,
+            host: res.host,
+            port: res.port,
+            wsPort: res.ws_port,
+            wsToken: res.ws_token,
+            scaleMode: spec.scale_mode ?? 'dynamic',
+            rdpAudio: p.kind === 'rdp' ? (spec.rdp_audio ?? true) : false,
+            ignoreCert: !!spec.ignore_cert,
+            preferExternal: !!spec.prefer_external,
+          },
+        });
         return;
       }
       const meta = await rpc.call<{ id: string; kind: string; title: string }>(

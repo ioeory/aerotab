@@ -135,7 +135,7 @@ export function categoryForRpcMethod(method: string): DiagnosticCategory {
   if (method.startsWith('sftp.')) return 'transfer';
   if (method.startsWith('profile.')) return 'profile';
   if (method.startsWith('settings.') || method.startsWith('secret.') || method.startsWith('vault.')) return 'settings';
-  if (method.startsWith('session.openSsh') || method.startsWith('ssh.')) return 'connection';
+  if (method.startsWith('session.openSsh') || method.startsWith('ssh.') || method.startsWith('remoteDesktop.') || method.startsWith('remote.')) return 'connection';
   return 'app';
 }
 
@@ -143,7 +143,7 @@ export function categoryForStatus(message: unknown): DiagnosticCategory {
   const text = sanitizeMessage(message).toLowerCase();
   if (text.includes('sync')) return 'sync';
   if (text.includes('sftp') || text.includes('transfer') || text.includes('upload') || text.includes('download')) return 'transfer';
-  if (text.includes('profile') || text.includes('connect') || text.includes('ssh')) return 'connection';
+  if (text.includes('profile') || text.includes('connect') || text.includes('ssh') || text.includes('rdp') || text.includes('vnc')) return 'connection';
   if (text.includes('workspace')) return 'workspace';
   if (text.includes('setting') || text.includes('vault') || text.includes('secret')) return 'settings';
   if (text.includes('update')) return 'update';

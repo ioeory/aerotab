@@ -254,6 +254,7 @@ fn map_tabby_native(
                 port: json_u16(&options, &["port"]).unwrap_or(3389),
                 ssh_profile_id: None,
                 local_bind_port: 0,
+                ..Default::default()
             };
             let profile = build_profile(
                 name.clone(),

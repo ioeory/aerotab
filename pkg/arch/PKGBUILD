@@ -22,6 +22,7 @@ depends=(
   'librsvg'
   'openssl'
   'xdotool'
+  'alsa-lib'
 )
 makedepends=(
   'cargo'
@@ -43,7 +44,11 @@ build() {
   cd apps/ui
   npm ci --no-audit --no-fund
   npm run build
-  cd ../../src-tauri
+  cd ../..
+  cargo build --release -p aerotab-remote
+  mkdir -p src-tauri/bin
+  cp target/release/aerotab-remote-helper "src-tauri/bin/aerotab-remote-helper-$(rustc -vV | awk '/^host:/{print $2}')"
+  cd src-tauri
   cargo tauri build --bundles deb --features desktop
 }
 

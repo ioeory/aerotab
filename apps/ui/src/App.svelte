@@ -4,24 +4,15 @@
   import PrimaryNav from './components/PrimaryNav.svelte';
   import type { WorkspacePage } from './lib/workspacePages';
   import { getHostMonitoring } from './lib/hostMonitoring.svelte';
-  import MonitoringWorkspace from './components/MonitoringWorkspace.svelte';
   import { snapshotSessionLayout, parseSessionLayout, instantiateLayout } from './lib/sessionLayout';
   import Workbench from './components/Workbench.svelte';
   import AIChat from './components/AIChat.svelte';
   import { aiPaneLabel, buildAiPaneDirectory } from './lib/aiPaneDirectory';
-  import OperationsWorkbench from './components/OperationsWorkbench.svelte';
   import { incidentEvidenceLimit, type IncidentEvidence, type IncidentRecord, type InspectionPane } from './lib/operationsWorkbench';
   import { operationsMessages } from './lib/operationsMessages';
   import type { EventScene, SceneNode } from './lib/opsProject';
   import { sanitizeTroubleshootText, type TroubleshootEvidenceTarget, type TroubleshootSeed } from './lib/aiTroubleshoot';
   import HostSystemPanel from './components/HostSystemPanel.svelte';
-  import NotesWorkspace from './components/notes/NotesWorkspace.svelte';
-  import SessionNotesPanel from './components/notes/SessionNotesPanel.svelte';
-  import ScriptsWorkspace from './components/ScriptsWorkspace.svelte';
-  import ProxyWorkspace from './components/ProxyWorkspace.svelte';
-  import ForwardingWorkspace from './components/ForwardingWorkspace.svelte';
-  import ResourcesWorkspace from './components/ResourcesWorkspace.svelte';
-  import FilesWorkspace from './components/FilesWorkspace.svelte';
   import type { SftpTerminalRequest } from './components/FileWorkspaceSide.svelte';
   import TabBar from './components/TabBar.svelte';
   import PaneGrid from './components/PaneGrid.svelte';
@@ -31,13 +22,19 @@
   import { appConfirm, appPrompt } from './lib/confirm.svelte';
   import VaultUnlockModal from './components/VaultUnlockModal.svelte';
   import SerialModal from './components/SerialModal.svelte';
-  import SftpBrowser from './components/SftpBrowser.svelte';
-  import BatchCommandModal from './components/BatchCommandModal.svelte';
-  import ImportConnectionsWizard from './components/ImportConnectionsWizard.svelte';
-  import SettingsLayout from './components/settings/SettingsLayout.svelte';
   import CommandPalette, { type Action } from './components/CommandPalette.svelte';
+
+  const lazyComponentCache = new Map<string, Promise<unknown>>();
+  function loadLazy<T>(key: string, loader: () => Promise<{ default: T }>): Promise<{ default: T }> {
+    let pending = lazyComponentCache.get(key);
+    if (!pending) {
+      pending = loader();
+      lazyComponentCache.set(key, pending);
+    }
+    return pending as Promise<{ default: T }>;
+  }
   import { parseQuickConnectAddress } from './lib/quickConnect';
-  import ProfileSelector, { type PickerItem } from './components/ProfileSelector.svelte';
+  import type { PickerItem } from './components/ProfileSelector.svelte';
   import { selectClient, uuidv4 } from './lib/rpc';
   import { tabs, type PaneNode, type SplitDir, type SplitSide, type Tab } from './lib/tabs.svelte';
   import { applyStoredSettingsToUi } from './lib/applyStoredSettings';
@@ -64,7 +61,7 @@
   import { installPaneDragGlobalHandlers, subscribePanePointerDrop } from './lib/paneDrag';
   import { b64encode } from './lib/rpc';
   import { withRpcTimeout } from './lib/rpcTimeout';
-  import { closeSessionsInBackground } from './lib/sessionClose';
+  import { closeSessionsInBackground, markRemoteSession } from './lib/sessionClose';
   import { notifySessionsClosing } from './lib/sessionLifecycle';
   import { queueTabClose, queueTabsClose, type TabCloseSink } from './lib/tabCloseQueue';
   import { broadcastTargetIds } from './lib/broadcast';
@@ -164,6 +161,7 @@
   let hostStatsStatus = $state<'idle' | 'loading' | 'ok' | 'unavailable'>('idle');
   let hostStatsEnabled = $state(true);
   let hostStatsIntervalSec = $state(30);
+  let remoteDesktopDefaultMode = $state<'builtin' | 'external'>('builtin');
   let hostStatsPollHandle: number | null = null;
   let hostStatsSeq = 0;
   let hostStatsUpdatedAt = $state<number | null>(null);
@@ -185,7 +183,7 @@
   let importWizardOpen = $state(false);
   let pickerOpen = $state(false);
   let pickerConnecting = $state(false);
-  import { openProfileConnection, retryProfileConnection, type ProfileSplitTarget } from './lib/profileConnection';
+  import { openProfileConnection, reconnectRemotePane, retryProfileConnection, type ProfileSplitTarget } from './lib/profileConnection';
   const sharedCatalog = getProfileCatalog(rpc);
   let savedProfiles = $derived(sharedCatalog.profiles);
   $effect(() => { getHostMonitoring(rpc).setProfiles(savedProfiles); });
@@ -194,6 +192,18 @@
   const WORKSPACE_SESSION_TIMEOUT_MS = 20_000;
   let workspacePage = $state<WorkspacePage>('hosts');
   let filesWorkspace: { openEndpoint: (side: 'left' | 'right', profileId: string, path?: string) => void } | null = $state(null);
+  let filesWorkspaceMounted = $state(false);
+  let pendingFilesRightProfileId = $state<string | null>(null);
+  $effect(() => {
+    if (workspacePage === 'files') filesWorkspaceMounted = true;
+  });
+  $effect(() => {
+    if (filesWorkspace && pendingFilesRightProfileId) {
+      const id = pendingFilesRightProfileId;
+      pendingFilesRightProfileId = null;
+      filesWorkspace.openEndpoint('right', id);
+    }
+  });
   let sessionPanelVisible = $state({ notes: false, system: false });
   let aiVisible = $state(false);
   let aiTroubleshootEnabled = $state(false);
@@ -316,9 +326,9 @@
   /** Actual mounted terminal frontend for the focused pane (footer chip). */
   const terminalFrontendKind = $derived.by(() => {
     void terminalUi.revision;
-    const id = activePane?.id;
-    if (!id) return null;
-    return terminalUi.bySession[id] ?? 'pending';
+    const pane = activePane;
+    if (!pane?.id || pane.kind === 'Rdp' || pane.kind === 'Vnc') return null;
+    return terminalUi.bySession[pane.id] ?? 'pending';
   });
 
   const broadcastTargets = $derived(broadcastTargetIds(activeTab));
@@ -427,6 +437,8 @@
     | { kind: 'local' }
     | { kind: 'shell'; command: string; args: string[]; label: string }
     | { kind: 'ssh-profile'; id: string }
+    | { kind: 'rdp-profile'; id: string }
+    | { kind: 'vnc-profile'; id: string }
     | { kind: 'ssh'; title: string; profile: Record<string, unknown> };
   interface OpenedRestorable {
     session: SessionMeta;
@@ -479,7 +491,7 @@
   }
 
   function restorableLabel(r: Restorable): string {
-    if (r.kind === 'ssh-profile') return `profile:${r.id}`;
+    if (r.kind === 'ssh-profile' || r.kind === 'rdp-profile' || r.kind === 'vnc-profile') return `profile:${r.id}`;
     if (r.kind === 'ssh') return r.title;
     if (r.kind === 'shell') return r.label;
     return r.kind;
@@ -507,6 +519,36 @@
         'session.openSshProfile', { profile_id: r.id },
       );
       return { session: { id: meta.id, kind: meta.kind, title: meta.title, profileId: r.id }, restore: r };
+    }
+    if (r.kind === 'rdp-profile' || r.kind === 'vnc-profile') {
+      const res = await rpc.call<{ id: string; kind: string; host: string; port: number; ws_port?: number; ws_token?: string }>(
+        'remoteDesktop.openProfile', { profile_id: r.id },
+      );
+      markRemoteSession(res.id);
+      const matched = savedProfiles.find((p) => p.id === r.id);
+      const spec = matched?.kind === 'rdp' ? matched.rdp : matched?.kind === 'vnc' ? matched.vnc : undefined;
+      const isVnc = r.kind === 'vnc-profile';
+      return {
+        session: {
+          id: res.id,
+          kind: isVnc ? 'Vnc' : 'Rdp',
+          title: matched?.name ?? res.host,
+          profileId: r.id,
+          remote: {
+            kind: isVnc ? 'vnc' : 'rdp',
+            profileId: r.id,
+            host: res.host,
+            port: res.port,
+            wsPort: res.ws_port,
+            wsToken: res.ws_token,
+            scaleMode: spec?.scale_mode ?? 'dynamic',
+            rdpAudio: !isVnc && (spec?.rdp_audio ?? true),
+            ignoreCert: !!spec?.ignore_cert,
+            preferExternal: !!spec?.prefer_external,
+          },
+        },
+        restore: r,
+      };
     }
     const meta = await rpc.call<{ id: string; kind: string; title: string }>(
       'session.openSsh', { title: r.title, profile: r.profile },
@@ -883,6 +925,7 @@
       }
     } catch { /* not configured yet */ }
     await loadHostStatsSettings();
+    await loadRemoteDesktopSettings();
     void (async () => {
       try {
         const boot = await bootstrapSyncEngine(rpc);
@@ -947,7 +990,8 @@
       const obs = new MutationObserver(() => tryFocus());
       const tryFocus = () => {
         if (settled) return;
-        if (isOverlayBlockingInput()) return; // overlay observer retries when cleared.
+        if (isOverlayBlockingInput()) return;
+      if (document.querySelector('[data-remote-grab-active="true"]')) return; // overlay observer retries when cleared.
         settled = true;
         obs.disconnect();
         if (timeout !== undefined) clearTimeout(timeout);
@@ -1081,6 +1125,20 @@
     }
   }
 
+  async function loadRemoteDesktopSettings() {
+    try {
+      const r = await rpc.call<{ value: unknown }>('settings.get', { key: 'remoteDesktop' });
+      if (r.value && typeof r.value === 'object') {
+        const mode = (r.value as Record<string, unknown>).defaultMode;
+        remoteDesktopDefaultMode = mode === 'external' ? 'external' : 'builtin';
+        return;
+      }
+    } catch {
+      // Fall back to built-in default viewer.
+    }
+    remoteDesktopDefaultMode = 'builtin';
+  }
+
   function currentActivePane(): SessionMeta | undefined {
     const tab = tabs.tabs.find((t) => t.id === tabs.activeId);
     return tab ? tabs.activePane(tab) : undefined;
@@ -1088,7 +1146,7 @@
 
   function activeHostStatsKey(): string | null {
     const pane = currentActivePane();
-    if (!pane) return null;
+    if (!pane || pane.kind === 'Rdp' || pane.kind === 'Vnc') return null;
     if (pane.sshProfile) return `ssh:${pane.sshProfile.user}@${pane.sshProfile.host}:${pane.sshProfile.port}`;
     if (pane.profileId) return `profile:${pane.profileId}`;
     return null;
@@ -1096,7 +1154,7 @@
 
   async function resolveHostStatsTarget(): Promise<SshProfileSpec | null> {
     const pane = currentActivePane();
-    if (!pane) return null;
+    if (!pane || pane.kind === 'Rdp' || pane.kind === 'Vnc') return null;
     if (pane.sshProfile) return pane.sshProfile;
     if (pane.profileId) {
       const profile = await rpc.call<StoredProfile>('profile.get', { id: pane.profileId });
@@ -1116,7 +1174,13 @@
     const seq = ++hostStatsSeq;
     if (!hostStatsEnabled) return;
     try {
-      const profileId = currentActivePane()?.profileId;
+      const pane = currentActivePane();
+      if (!pane || pane.kind === 'Rdp' || pane.kind === 'Vnc') {
+        hostStats = null;
+        hostStatsStatus = 'idle';
+        return;
+      }
+      const profileId = pane.profileId;
       const profile = profileId ? null : await resolveHostStatsTarget();
       if (seq !== hostStatsSeq) return;
       if (!profileId && !profile) {
@@ -1480,8 +1544,12 @@
   }
 
   function openFileTransferWindow(_initialTarget: SftpDockTarget | null = null, initialProfileId: string | null = null) {
+    filesWorkspaceMounted = true;
     workspacePage = 'files';
-    if (initialProfileId) requestAnimationFrame(() => filesWorkspace?.openEndpoint('right', initialProfileId));
+    if (initialProfileId) {
+      if (filesWorkspace) requestAnimationFrame(() => filesWorkspace?.openEndpoint('right', initialProfileId));
+      else pendingFilesRightProfileId = initialProfileId;
+    }
     return 'files';
   }
 
@@ -1615,6 +1683,7 @@
       ? i18n.t('app.status.connectedCore', { version: coreVersion })
       : i18n.t('app.status.idle'));
     void loadHostStatsSettings();
+    void loadRemoteDesktopSettings();
   }
 
   function sshSpecEndpointLabel(ssh: SshProfileSpec): string {
@@ -1625,10 +1694,14 @@
   function profileConnectionDeps(onConnectedExtra?: (session: SessionMeta) => void) {
     return {
       rpc, tabs, uuid: uuidv4,
+      isDesktop,
+      remoteDefaultMode: remoteDesktopDefaultMode,
+      onRemoteOpened: markRemoteSession,
       onStart: () => { pickerOpen = false; workspacePage = 'sessions'; },
       onError,
       onConnected: (session: SessionMeta) => {
-        recordRestore(session.id, { kind: 'ssh-profile', id: session.profileId! });
+        const restoreKind = session.kind === 'Rdp' ? 'rdp-profile' : session.kind === 'Vnc' ? 'vnc-profile' : 'ssh-profile';
+        recordRestore(session.id, { kind: restoreKind, id: session.profileId! });
         onConnectedExtra?.(session);
         requestAnimationFrame(() => focusActivePane());
       },
@@ -1698,11 +1771,23 @@
     void retryProfileConnection(pane, profileConnectionDeps());
   }
 
+  function openRemoteExternalPane(pane: SessionMeta) {
+    if (!pane.profileId) return;
+    void rpc.call('remote.openProfile', { profile_id: pane.profileId }).catch(onError);
+  }
+
+  async function reconnectRemotePaneFromGrid(
+    pane: SessionMeta,
+    opts?: { overrideIgnoreCert?: boolean; password?: string },
+  ) {
+    await reconnectRemotePane(pane, opts, profileConnectionDeps());
+  }
+
   async function onPickerSplit(profile: StoredProfile, direction: SplitDir, side: SplitSide = 'after'): Promise<boolean> {
     if (pickerConnecting) return false;
     const tab = tabs.tabs.find((t) => t.id === tabs.activeId);
     const pane = tab?.kind === 'terminal' ? tabs.activePane(tab) : undefined;
-    if (!tab || !pane || profile.kind === 'rdp' || profile.kind === 'vnc') return false;
+    if (!tab || !pane) return false;
     const target = { tabId: tab.id, paneId: pane.id, direction, side };
     pickerConnecting = true;
     try {
@@ -2215,6 +2300,7 @@
         if (!(inSftpPane && e.key === 'F5' && !isEditableTarget(e.target))) return;
       }
       if (isOverlayBlockingInput()) return;
+      if (document.querySelector('[data-remote-grab-active="true"]')) return;
       // Native HWND/GTK/NSView focus does not emit DOM focusin. Do not let
       // the previously focused sidebar keep profile-action guards enabled.
       if (e.target instanceof Element && e.target.closest('[data-native-session]')) sidebarFocus.clearFocused();
@@ -2400,9 +2486,19 @@
     }
     void refreshHostStats();
     hostStatsPollHandle = window.setInterval(() => {
+      if (document.hidden || workspacePage !== 'sessions') return;
       void refreshHostStats();
     }, Math.max(10, hostStatsIntervalSec) * 1000);
-    return () => clearHostStatsPoll();
+    const onStatsVisibility = () => {
+      if (!document.hidden && workspacePage === 'sessions') {
+        void refreshHostStats();
+      }
+    };
+    document.addEventListener('visibilitychange', onStatsVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onStatsVisibility);
+      clearHostStatsPoll();
+    };
   });
 </script>
 
@@ -2431,22 +2527,38 @@
     </div>
   </div>
   <section class="resource-host" class:workspace-hidden={workspacePage !== 'files'}>
-    <FilesWorkspace {rpc} profiles={savedProfiles} onOpenInTerminal={openTerminalFromSftp} {onError} bind:this={filesWorkspace} />
+    {#if filesWorkspaceMounted}
+      {#await loadLazy('FilesWorkspace', () => import('./components/FilesWorkspace.svelte')) then { default: FilesWorkspace }}
+        <FilesWorkspace {rpc} profiles={savedProfiles} onOpenInTerminal={openTerminalFromSftp} {onError} bind:this={filesWorkspace} />
+      {/await}
+    {/if}
   </section>
   {#if workspacePage !== 'hosts' && workspacePage !== 'sessions' && workspacePage !== 'files'}
     <section class="resource-host">
       {#if workspacePage === 'monitoring'}
-        <MonitoringWorkspace {rpc} profiles={savedProfiles} {onError} />
+        {#await loadLazy('MonitoringWorkspace', () => import('./components/MonitoringWorkspace.svelte')) then { default: MonitoringWorkspace }}
+          <MonitoringWorkspace {rpc} profiles={savedProfiles} {onError} />
+        {/await}
       {:else if workspacePage === 'notes'}
-        <NotesWorkspace {rpc} profiles={savedProfiles} {onError} />
+        {#await loadLazy('NotesWorkspace', () => import('./components/notes/NotesWorkspace.svelte')) then { default: NotesWorkspace }}
+          <NotesWorkspace {rpc} profiles={savedProfiles} {onError} />
+        {/await}
       {:else if workspacePage === 'scripts'}
-        <ScriptsWorkspace {rpc} profiles={savedProfiles} {onError} />
+        {#await loadLazy('ScriptsWorkspace', () => import('./components/ScriptsWorkspace.svelte')) then { default: ScriptsWorkspace }}
+          <ScriptsWorkspace {rpc} profiles={savedProfiles} {onError} />
+        {/await}
       {:else if workspacePage === 'proxies'}
-        <ProxyWorkspace {rpc} profiles={savedProfiles} {onError} />
+        {#await loadLazy('ProxyWorkspace', () => import('./components/ProxyWorkspace.svelte')) then { default: ProxyWorkspace }}
+          <ProxyWorkspace {rpc} profiles={savedProfiles} {onError} />
+        {/await}
       {:else if workspacePage === 'forwarding'}
-        <ForwardingWorkspace {rpc} profiles={savedProfiles} {onError} />
+        {#await loadLazy('ForwardingWorkspace', () => import('./components/ForwardingWorkspace.svelte')) then { default: ForwardingWorkspace }}
+          <ForwardingWorkspace {rpc} profiles={savedProfiles} {onError} />
+        {/await}
       {:else}
-        <ResourcesWorkspace {rpc} profiles={savedProfiles} {onError} section={workspacePage === 'keychain' ? 'vault' : workspacePage === 'knownHosts' ? 'known-hosts' : 'logs'} />
+        {#await loadLazy('ResourcesWorkspace', () => import('./components/ResourcesWorkspace.svelte')) then { default: ResourcesWorkspace }}
+          <ResourcesWorkspace {rpc} profiles={savedProfiles} {onError} section={workspacePage === 'keychain' ? 'vault' : workspacePage === 'knownHosts' ? 'known-hosts' : 'logs'} />
+        {/await}
       {/if}
     </section>
   {/if}
@@ -2482,9 +2594,13 @@
           onSettings={() => openSettings('ai')} />
       {/snippet}
       {#snippet operationsPanel()}
-        <OperationsWorkbench {rpc} visible={operationsVisible && workspacePage === 'sessions'} bind:record={incident} panes={inspectionPanes}
-          onFocusPane={showInspectionPane} onAddEvidence={addIncidentEvidence} captureScene={captureOperationsScene}
-          reopenScene={reopenOperationsScene} profileIds={sharedCatalog.profiles.filter(profile => profile.kind === 'ssh').map(profile => profile.id)} />
+        {#if operationsVisible}
+          {#await loadLazy('OperationsWorkbench', () => import('./components/OperationsWorkbench.svelte')) then { default: OperationsWorkbench }}
+            <OperationsWorkbench {rpc} visible={operationsVisible && workspacePage === 'sessions'} bind:record={incident} panes={inspectionPanes}
+              onFocusPane={showInspectionPane} onAddEvidence={addIncidentEvidence} captureScene={captureOperationsScene}
+              reopenScene={reopenOperationsScene} profileIds={sharedCatalog.profiles.filter(profile => profile.kind === 'ssh').map(profile => profile.id)} />
+          {/await}
+        {/if}
       {/snippet}
       <Workbench extraPanels={[{id:'ai-chat',type:'ai',title:i18n.t('ai.title'),content:aiPanel,visible:aiVisible},{id:'operations',type:'operations',title:operationsText.title,content:operationsPanel,visible:operationsVisible}]} notesVisible={sessionPanelVisible.notes} systemVisible={sessionPanelVisible.system} sftpVisible={hasOpenSftpDock && !currentSftpCollapsed}>
         {#snippet terminal()}
@@ -2497,6 +2613,9 @@
                   {tab}
                   settingsRev={settingsRev}
                   onRetryProfile={retryProfilePane}
+                  onRequestVaultUnlock={() => { void vaultUnlockModal?.open(); }}
+                  onOpenRemoteExternal={isDesktop ? openRemoteExternalPane : undefined}
+                  onReconnectRemote={reconnectRemotePaneFromGrid}
                   tabVisible={workspacePage === 'sessions' && tabs.activeId === tab.id}
                   broadcastEnabled={broadcastOn}
                   broadcastTargetIds={broadcastTargets}
@@ -2520,8 +2639,14 @@
           {/if}
         </div>
         {/snippet}
-        {#snippet notes()}<SessionNotesPanel {rpc} profileId={activePane?.profileId ?? null} {onError} />{/snippet}
-        {#snippet system()}<HostSystemPanel {rpc} profileId={activePane?.profileId ?? null} {onError} />{/snippet}
+        {#snippet notes()}
+          {#if sessionPanelVisible.notes}
+            {#await loadLazy('SessionNotesPanel', () => import('./components/notes/SessionNotesPanel.svelte')) then { default: SessionNotesPanel }}
+              <SessionNotesPanel {rpc} profileId={activePane?.profileId ?? null} {onError} />
+            {/await}
+          {/if}
+        {/snippet}
+        {#snippet system()}<HostSystemPanel {rpc} profileId={activePane && isSshPane(activePane) ? (activePane.profileId ?? null) : null} {onError} />{/snippet}
         {#snippet sftp()}
         <!-- Keep SFTP browsers mounted for every tab with an open dock (like terminal panes). -->
         {#if sftpDockKeepAliveTabs.length > 0}
@@ -2577,6 +2702,7 @@
                   </div>
                 {:else if dockTarget}
                   {#key `${dockTab.id}|${dockTarget.ssh.host}|${dockTarget.ssh.port}|${dockTarget.ssh.user}`}
+                  {#await loadLazy('SftpBrowser', () => import('./components/SftpBrowser.svelte')) then { default: SftpBrowser }}
                   <SftpBrowser
                     {rpc}
                     registryId={`dock-${dockTab.id}`}
@@ -2598,6 +2724,7 @@
                     onOpenInTerminal={openTerminalFromSftp}
                     {onError}
                   />
+                  {/await}
                   {/key}
                 {:else}
                   <div class="h-full grid place-items-center px-3 text-center text-[12px] text-[var(--color-fg-muted)]">
@@ -2729,31 +2856,37 @@
   onSkip={() => { requestAnimationFrame(() => focusActivePane()); }}
 />
 <SerialModal {rpc} bind:this={serialModal} {onError} />
-<ImportConnectionsWizard
-  {rpc}
-  open={importWizardOpen}
-  onClose={() => { importWizardOpen = false; }}
-  {onError}
-  onSummary={(msg) => {
-    setStatus(msg);
-    void refreshProfileList();
-    void sidebar?.refresh();
-  }}
-/>
+{#if importWizardOpen}
+  {#await loadLazy('ImportConnectionsWizard', () => import('./components/ImportConnectionsWizard.svelte')) then { default: ImportConnectionsWizard }}
+    <ImportConnectionsWizard
+      {rpc}
+      open={importWizardOpen}
+      onClose={() => { importWizardOpen = false; }}
+      {onError}
+      onSummary={(msg) => {
+        setStatus(msg);
+        void refreshProfileList();
+        void sidebar?.refresh();
+      }}
+    />
+  {/await}
+{/if}
 <AppConfirmDialog />
 {#if webAuthenticated && webCapabilities.mcp}<McpBatchApproval {rpc} />{/if}
 {#if !isDesktop && webAuthChecked && !webAuthenticated}
   <WebAuthGate onAuthenticated={handleWebAuthenticated} />
 {/if}
 {#if settingsOpen}
-  <SettingsLayout
-    {rpc}
-    {buildId}
-    initialSection={settingsInitialSection}
-    onClose={closeSettings}
-    onSettingsChanged={() => { void refreshAppFromSettingsStore(); }}
-    {onError}
-  />
+  {#await loadLazy('SettingsLayout', () => import('./components/settings/SettingsLayout.svelte')) then { default: SettingsLayout }}
+    <SettingsLayout
+      {rpc}
+      {buildId}
+      initialSection={settingsInitialSection}
+      onClose={closeSettings}
+      onSettingsChanged={() => { void refreshAppFromSettingsStore(); }}
+      {onError}
+    />
+  {/await}
 {/if}
 {#if paletteOpen}
   <CommandPalette
@@ -2765,47 +2898,53 @@
   />
 {/if}
 {#if batchCommandOpen}
-  <BatchCommandModal
-    tabs={tabs.tabs}
-    activeTabId={tabs.activeId}
-    onSend={async (sessionIds, command) => {
-      const data = b64encode(new TextEncoder().encode(command));
-      const ids = sessionIds.filter(id => !id.startsWith('pending-profile:'));
-      if (ids.length) await rpc.call('session.writeMany', { ids, data });
-    }}
-    onClose={() => {
-      batchCommandOpen = false;
-      requestAnimationFrame(() => focusActivePane());
-    }}
-  />
+  {#await loadLazy('BatchCommandModal', () => import('./components/BatchCommandModal.svelte')) then { default: BatchCommandModal }}
+    <BatchCommandModal
+      tabs={tabs.tabs}
+      activeTabId={tabs.activeId}
+      onSend={async (sessionIds, command) => {
+        const data = b64encode(new TextEncoder().encode(command));
+        const ids = sessionIds.filter(id => !id.startsWith('pending-profile:'));
+        if (ids.length) await rpc.call('session.writeMany', { ids, data });
+      }}
+      onClose={() => {
+        batchCommandOpen = false;
+        requestAnimationFrame(() => focusActivePane());
+      }}
+    />
+  {/await}
 {/if}
 {#if pickerOpen}
-  <ProfileSelector
-    {rpc}
-    busy={pickerConnecting}
-    canSplit={tabs.tabs.some((tab) => tab.id === tabs.activeId && tab.kind === 'terminal' && !!tabs.activePane(tab))}
-    onSplit={onPickerSplit}
-    onClose={() => {
-      if (pickerConnecting) return;
-      pickerOpen = false;
-      requestAnimationFrame(() => focusActivePane());
-    }}
-    onOpen={onPickerItem}
-  />
+  {#await loadLazy('ProfileSelector', () => import('./components/ProfileSelector.svelte')) then { default: ProfileSelector }}
+    <ProfileSelector
+      {rpc}
+      busy={pickerConnecting}
+      canSplit={tabs.tabs.some((tab) => tab.id === tabs.activeId && tab.kind === 'terminal' && !!tabs.activePane(tab))}
+      onSplit={onPickerSplit}
+      onClose={() => {
+        if (pickerConnecting) return;
+        pickerOpen = false;
+        requestAnimationFrame(() => focusActivePane());
+      }}
+      onOpen={onPickerItem}
+    />
+  {/await}
 {/if}
 {#each sftpWindows as win (win.id)}
-  <SftpBrowser
-    {rpc}
-    registryId={`win-${win.id}`}
-    source={win.target}
-    mode="modal"
-    onOpenInTerminal={(req) => {
-      closeSftpWindow(win.id);
-      void openTerminalFromSftp(req);
-    }}
-    onClose={() => closeSftpWindow(win.id)}
-    {onError}
-  />
+  {#await loadLazy('SftpBrowser', () => import('./components/SftpBrowser.svelte')) then { default: SftpBrowser }}
+    <SftpBrowser
+      {rpc}
+      registryId={`win-${win.id}`}
+      source={win.target}
+      mode="modal"
+      onOpenInTerminal={(req) => {
+        closeSftpWindow(win.id);
+        void openTerminalFromSftp(req);
+      }}
+      onClose={() => closeSftpWindow(win.id)}
+      {onError}
+    />
+  {/await}
 {/each}
 
 <style>

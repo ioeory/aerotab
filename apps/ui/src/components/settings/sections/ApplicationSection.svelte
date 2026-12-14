@@ -7,6 +7,7 @@
   import { diagnostics, exportDiagnosticPack } from '../../../lib/diagnostics.svelte';
   import { i18n, type LocaleSetting } from '../../../lib/i18n.svelte';
   import { settingsCoord } from '../../../lib/settingsStore.svelte';
+  import { isDesktopRuntime } from '../../../lib/webCapabilities';
   import { appConfirm } from '../../../lib/confirm.svelte';
   import type { SessionMeta } from '../../../lib/types';
 
@@ -27,6 +28,7 @@
   let updateAvailable = $state<{ version: string; current: string; notes?: string } | null>(null);
   let updateBusy = $state(false);
   let locale = $state<LocaleSetting>('system');
+  let remoteDefaultMode = $state<'builtin' | 'external'>('builtin');
   let diagnosticsBusy = $state(false);
   let diagnosticsStatus = $state('');
 
@@ -148,16 +150,34 @@
       locale = 'system';
       i18n.setLocale(locale);
     }
+    try {
+      const rd = await rpc.call<{ value: unknown }>('settings.get', { key: 'remoteDesktop' });
+      if (rd.value && typeof rd.value === 'object') {
+        const mode = (rd.value as Record<string, unknown>).defaultMode;
+        remoteDefaultMode = mode === 'external' ? 'external' : 'builtin';
+      }
+    } catch {
+      remoteDefaultMode = 'builtin';
+    }
   }
 
   async function saveApplicationSettings() {
     await rpc.call('settings.set', { key: 'application', value: { locale } });
+    if (isDesktopRuntime()) {
+      await rpc.call('settings.set', { key: 'remoteDesktop', value: { defaultMode: remoteDefaultMode } });
+      document.dispatchEvent(new CustomEvent('aerotab:settings-changed'));
+    }
     i18n.setLocale(locale);
   }
 
   async function changeLocale(next: LocaleSetting) {
     locale = next;
     i18n.setLocale(locale);
+    settingsCoord.markDirty('application');
+  }
+
+  function changeRemoteDefaultMode(next: 'builtin' | 'external') {
+    remoteDefaultMode = next;
     settingsCoord.markDirty('application');
   }
 
@@ -195,6 +215,23 @@
     </select>
     <div class="help">{i18n.t('application.languageHelp')}</div>
   </div>
+
+  {#if isDesktopRuntime()}
+  <div>
+    <div class="section-h">{i18n.t('remote.settingsTitle')}</div>
+    <label for="app-remote-mode" class="lbl">{i18n.t('remote.defaultViewer')}</label>
+    <select
+      id="app-remote-mode"
+      bind:value={remoteDefaultMode}
+      onchange={(event) => changeRemoteDefaultMode((event.currentTarget as HTMLSelectElement).value as 'builtin' | 'external')}
+      class="select"
+    >
+      <option value="builtin">{i18n.t('remote.defaultViewerBuiltin')}</option>
+      <option value="external">{i18n.t('remote.defaultViewerExternal')}</option>
+    </select>
+    <div class="help">{i18n.t('remote.defaultViewerHelp')}</div>
+  </div>
+  {/if}
 
   <div>
     <div class="section-h">{i18n.t('application.runtimeSessions')}</div>

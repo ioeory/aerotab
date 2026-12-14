@@ -5,14 +5,16 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-const SLED_CACHE_BYTES: u64 = 2 * 1024 * 1024;
+const SLED_CACHE_BYTES: u64 = 512 * 1024;
+const SLED_FLUSH_EVERY_MS: u64 = 2000;
 
-/// Open a sled database tuned for small desktop config/metadata stores (2 MiB cache, LowSpace)
+/// Open a sled database tuned for small desktop config/metadata stores (512 KiB cache, LowSpace)
 /// instead of sled's 1 GiB HighThroughput default.
 pub fn open_lean(path: impl AsRef<Path>) -> sled::Result<sled::Db> {
     sled::Config::new()
         .path(path)
         .cache_capacity(SLED_CACHE_BYTES)
+        .flush_every_ms(Some(SLED_FLUSH_EVERY_MS))
         .mode(sled::Mode::LowSpace)
         .open()
 }

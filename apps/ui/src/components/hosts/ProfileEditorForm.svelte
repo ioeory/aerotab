@@ -2,8 +2,9 @@
   import { FolderOpen } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
   import type { RpcClient } from '../../lib/rpc';
-  import { uuidv4 } from '../../lib/rpc';
-  import type { StoredProfile, SshInheritField, ProfileGroupDefaults } from '../../lib/types';
+  import { uuidv4, tauriInvoke } from '../../lib/rpc';
+  import type { RemoteDriveShare, StoredProfile, SshInheritField, ProfileGroupDefaults } from '../../lib/types';
+  import { isDesktopRuntime } from '../../lib/webCapabilities';
   import { i18n } from '../../lib/i18n.svelte';
   import { profileToEditorDraft, profileFromEditorDraft, authFromDraft, resolveProfileEditorJumps, previewProfileInheritance } from '../../lib/profileCatalogHelpers';
   import { defaultPortForKind } from '../../lib/profileDefaults';
@@ -40,6 +41,8 @@
   let proxies = $state<Array<{ id: string; name: string }>>([]);
   let vaultUnlocked = $state(false);
   let vaultEntries = $state<Array<{ id: string; label: string; kind: string }>>([]);
+  let remoteDrives = $state<RemoteDriveShare[]>([]);
+  let remoteDrivesLoading = $state(false);
   let iconKind = $state('builtin');
   let iconValue = $state('server');
   let iconGridExpanded = $state(false);
@@ -93,6 +96,14 @@
     void rpc.call<typeof proxies>('proxy.list').then(list => { if (current === revision) proxies = list; }).catch(() => {});
     vaultUnlocked = false;
     vaultEntries = [];
+    remoteDrives = [];
+    remoteDrivesLoading = !!editingId && source?.kind === 'rdp' && isDesktopRuntime();
+    if (remoteDrivesLoading && editingId) {
+      void rpc.call<RemoteDriveShare[]>('remoteDesktop.getLocalDrives', { profile_id: editingId })
+        .then(list => { if (current === revision && Array.isArray(list)) remoteDrives = list; })
+        .catch(() => { if (current === revision) remoteDrives = []; })
+        .finally(() => { if (current === revision) remoteDrivesLoading = false; });
+    }
     void (async () => {
       try {
         const status = await rpc.call<{ initialized: boolean; unlocked: boolean }>('vault.status', {});
@@ -145,6 +156,9 @@
       if (iconKind !== initialIconKind || iconValue !== initialIconValue || !editingId) draft.icon = iconKind === 'builtin' ? parseProfileIconInput(iconValue) : iconKind === 'selfhst' ? parseProfileIconInput(`selfhst:${iconValue}`) : iconValue.trim() ? { kind: iconKind, value: iconValue.trim() } : null;
       const profile = profileFromEditorDraft(draft, editingId ?? uuidv4());
       await getProfileCatalog(rpc).upsert(profile);
+      if (draft.kind === 'rdp' && editingId && isDesktopRuntime()) {
+        await rpc.call('remoteDesktop.setLocalDrives', { profile_id: editingId, drives: remoteDrives });
+      }
       onSaved();
     } catch (error) { onError(i18n.t('profileModal.saveFailed', { message: (error as Error).message })); }
     finally { saving = false; }
@@ -216,6 +230,74 @@
     <label for="pm-proxy">{i18n.t('shell.proxies')}</label><select id="pm-proxy" class="input" disabled={inherited('proxy_id')} bind:value={draft.proxyId}><option value="">—</option>{#if draft.proxyId && !proxies.some(proxy => proxy.id === draft.proxyId)}<option value={draft.proxyId}>{draft.proxyId}</option>{/if}{#each proxies as proxy (proxy.id)}<option value={proxy.id}>{proxy.name}</option>{/each}</select>
     <details class="section"><summary>{i18n.t('profileModal.proxyJump')}</summary><div class="fields">{#if inherited('jump')}<p>{previewValue('jump')}</p>{:else}<JumpChainEditor profiles={tunnels} excludeProfileId={editingId} bind:jumpChainLines={jumps} {onError} />{/if}</div></details>
   {:else}
+    <details class="section" open><summary>{i18n.t('remote.credentialsAndOptions')}</summary><div class="fields">
+      {#if draft.kind === 'rdp'}
+        <label for="pm-rdp-user">{i18n.t('remote.username')}</label>
+        <input id="pm-rdp-user" class="input" bind:value={draft.remoteUsername} placeholder="Administrator" />
+        <label for="pm-rdp-domain">{i18n.t('remote.domain')}</label>
+        <input id="pm-rdp-domain" class="input" bind:value={draft.remoteDomain} placeholder="WORKGROUP" />
+      {:else}
+        <label for="pm-vnc-user">{i18n.t('remote.usernameOptional')}</label>
+        <input id="pm-vnc-user" class="input" bind:value={draft.remoteUsername} />
+      {/if}
+      <label for="pm-remote-auth">{i18n.t('profileModal.authMethod')}</label>
+      <select id="pm-remote-auth" class="input" bind:value={draft.remoteAuthMode}>
+        <option value="password">{i18n.t('profileModal.password')}</option>
+        <option value="vault">{i18n.t('profileModal.vault')}</option>
+      </select>
+      {#if draft.remoteAuthMode === 'password'}
+        <label for="pm-remote-pw">{i18n.t('profileModal.passwordStoredLocally')}</label>
+        <input id="pm-remote-pw" class="input" type="password" autocomplete="new-password" bind:value={draft.remotePassword} />
+      {:else if !vaultUnlocked}
+        <div><p>{i18n.t('profileModal.vaultLockedHint')}</p>{#if onOpenVault}<button type="button" class="btn-secondary" onclick={onOpenVault}>{i18n.t('profileModal.vaultUnlock')}</button>{/if}</div>
+      {:else}
+        <label for="pm-remote-vault">{i18n.t('profileModal.vaultEntry')}</label>
+        <select id="pm-remote-vault" class="input" bind:value={draft.remoteVaultEntryId}>
+          <option value="">—</option>
+          {#if draft.remoteVaultEntryId && !vaultEntries.some(entry => entry.id === draft.remoteVaultEntryId)}
+            <option value={draft.remoteVaultEntryId}>{draft.remoteVaultEntryId}</option>
+          {/if}
+          {#each vaultEntries.filter(entry => entry.kind !== 'key') as entry (entry.id)}
+            <option value={entry.id}>{entry.label} ({entry.kind})</option>
+          {/each}
+        </select>
+      {/if}
+      <label for="pm-scale-mode">{i18n.t('remote.scaleMode')}</label>
+      <select id="pm-scale-mode" class="input" bind:value={draft.remoteScaleMode}>
+        <option value="dynamic">{i18n.t('remote.scaleDynamic')}</option>
+        <option value="fit">{i18n.t('remote.scaleFit')}</option>
+        <option value="actual">{i18n.t('remote.scaleActual')}</option>
+      </select>
+      <label class="favorite-row"><input type="checkbox" bind:checked={draft.remoteIgnoreCert} />{i18n.t('remote.ignoreCertLabel')}</label>
+      {#if draft.kind === 'rdp'}
+        <label class="favorite-row"><input type="checkbox" bind:checked={draft.rdpAudio} />{i18n.t('remote.rdpAudioLabel')}</label>
+      {/if}
+      {#if isDesktopRuntime()}
+        <label class="favorite-row"><input type="checkbox" bind:checked={draft.remotePreferExternal} />{i18n.t('remote.preferExternalLabel')}</label>
+      {/if}
+    </div></details>
+    {#if isDesktopRuntime() && draft.kind === 'rdp' && editingId}
+      <details class="section"><summary>{i18n.t('remote.localDrives')}</summary><div class="fields">
+        {#if remoteDrivesLoading}<p>{i18n.t('terminal.connecting')}</p>
+        {:else}
+          {#each remoteDrives as drive, idx (`${drive.path}:${idx}`)}
+            <div class="group-input-row">
+              <input class="input" bind:value={drive.name} placeholder="ShareName" />
+              <span class="help truncate max-w-[160px]" title={drive.path}>{drive.path}</span>
+              <label class="favorite-row"><input type="checkbox" bind:checked={drive.read_only} />RO</label>
+              <button type="button" class="btn-secondary" onclick={() => { remoteDrives = remoteDrives.filter((_, i) => i !== idx); }}>{i18n.t('common.delete')}</button>
+            </div>
+          {/each}
+          <button type="button" class="btn-secondary" onclick={() => {
+            void tauriInvoke<string | null>('pick_directory')?.then(picked => {
+              if (!picked) return;
+              const seg = picked.replace(/[/\\]+$/, '').split(/[/\\]/).pop() || `Drive${remoteDrives.length + 1}`;
+              remoteDrives = [...remoteDrives, { name: seg, path: picked, read_only: false }];
+            });
+          }}>{i18n.t('remote.addDrive')}</button>
+        {/if}
+      </div></details>
+    {/if}
     <details class="section"><summary>{i18n.t('profileModal.sshTunnel')}</summary><div class="fields">
       <span>{i18n.t('profileModal.sshTunnel')}</span><HostSelect choices={profileChoices(tunnels)} value={draft.remoteSshProfileId} label={i18n.t('profileModal.sshTunnel')} emptyLabel={i18n.t('groupDefaults.direct')} onChange={id => { draft.remoteSshProfileId = id; }} />
       <label for="pm-lport">{i18n.t('profileModal.localBindPort')}</label><input id="pm-lport" class="input" bind:value={draft.localBindPort} type="number" min="1" max="65535" placeholder="auto" />

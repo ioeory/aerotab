@@ -12,7 +12,8 @@ pub enum RemoteError {
     Launch(String),
 }
 
-fn validate_address(address: &str) -> Result<(), RemoteError> {
+/// Validates a `host:port` (or `[ipv6]:port`) remote target string.
+pub fn validate_address(address: &str) -> Result<(), RemoteError> {
     if address.is_empty()
         || address.starts_with('-')
         || address.chars().any(|ch| {

@@ -182,3 +182,93 @@ async fn handle_events_socket(socket: WebSocket, state: WebState) {
         }
     }
 }
+
+pub async fn remote_ws(
+    State(state): State<WebState>,
+    Path(session_id): Path<Uuid>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let Some(endpoint) = state.core.remote_desktop.ws_endpoint(session_id).await else {
+        return (StatusCode::NOT_FOUND, "remote desktop session not found").into_response();
+    };
+    ws.on_upgrade(move |socket| {
+        handle_remote_socket(socket, session_id, endpoint.ws_port, endpoint.ws_token)
+    })
+}
+
+async fn handle_remote_socket(
+    client_ws: WebSocket,
+    session_id: Uuid,
+    ws_port: u16,
+    ws_token: String,
+) {
+    let url = format!("ws://127.0.0.1:{ws_port}/ws?token={ws_token}");
+    let upstream = match tokio_tungstenite::connect_async(&url).await {
+        Ok((stream, _)) => stream,
+        Err(err) => {
+            tracing::warn!(%session_id, %err, "failed connecting to local remote-helper websocket");
+            return;
+        }
+    };
+
+    let (mut client_tx, mut client_rx) = client_ws.split();
+    let (mut helper_tx, mut helper_rx) = upstream.split();
+
+    loop {
+        tokio::select! {
+            from_client = client_rx.next() => match from_client {
+                Some(Ok(Message::Binary(b))) => {
+                    if helper_tx.send(tokio_tungstenite::tungstenite::Message::Binary(b.to_vec().into())).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(Message::Text(t))) => {
+                    if helper_tx.send(tokio_tungstenite::tungstenite::Message::Text(t.to_string().into())).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(Message::Ping(p))) => {
+                    if helper_tx.send(tokio_tungstenite::tungstenite::Message::Ping(p.to_vec().into())).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(Message::Pong(p))) => {
+                    if helper_tx.send(tokio_tungstenite::tungstenite::Message::Pong(p.to_vec().into())).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
+                    let _ = helper_tx.send(tokio_tungstenite::tungstenite::Message::Close(None)).await;
+                    break;
+                }
+            },
+            from_helper = helper_rx.next() => match from_helper {
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Binary(b))) => {
+                    if client_tx.send(Message::Binary(b.to_vec().into())).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Text(t))) => {
+                    if client_tx.send(Message::Text(t.to_string().into())).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Ping(p))) => {
+                    if client_tx.send(Message::Ping(p.to_vec().into())).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Pong(p))) => {
+                    if client_tx.send(Message::Pong(p.to_vec().into())).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | Some(Err(_)) | None => {
+                    let _ = client_tx.send(Message::Close(None)).await;
+                    break;
+                }
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Frame(_))) => {}
+            }
+        }
+    }
+}

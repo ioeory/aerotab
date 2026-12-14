@@ -24,7 +24,15 @@ pub struct WebCapabilities {
 pub fn is_rpc_allowed(method: &str, caps: &WebCapabilities) -> bool {
     match method {
         // Explicit denials even if future wildcards are tempting.
-        "secret.getMaster" | "remote.open" | "remote.openProfile" | "plugin.load" => false,
+        "secret.getMaster"
+        | "remote.open"
+        | "remote.openProfile"
+        | "remoteDesktop.getLocalDrives"
+        | "remoteDesktop.setLocalDrives"
+        | "plugin.load" => false,
+
+        // Built-in browser-streamed RDP/VNC (audio/local drives disabled by web_mode).
+        "remoteDesktop.openProfile" | "remoteDesktop.close" | "remoteDesktop.list" => true,
 
         // Core & session discovery (read-only).
         "core.version" | "core.protocolVersion" | "desktop.sessionInfo" | "session.list" => true,
@@ -252,6 +260,11 @@ mod tests {
         assert!(!is_rpc_allowed("forwarding.start", &caps));
         assert!(!is_rpc_allowed("nativeTerminal.spawn", &caps));
         assert!(!is_rpc_allowed("remote.openProfile", &caps));
+        assert!(!is_rpc_allowed("remoteDesktop.getLocalDrives", &caps));
+        assert!(!is_rpc_allowed("remoteDesktop.setLocalDrives", &caps));
+        assert!(is_rpc_allowed("remoteDesktop.openProfile", &caps));
+        assert!(is_rpc_allowed("remoteDesktop.close", &caps));
+        assert!(is_rpc_allowed("remoteDesktop.list", &caps));
         assert!(!is_rpc_allowed("mcp.getToken", &caps));
         assert!(!is_rpc_allowed("plugin.load", &caps));
         assert!(!is_rpc_allowed("sftp.directTransfer", &caps));

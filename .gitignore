@@ -14,6 +14,7 @@ dist/
 # Tauri build outputs
 src-tauri/target/
 src-tauri/gen/
+src-tauri/bin/aerotab-remote-helper*
 .tauri/dev-updater.key
 pkg/arch/pkg/
 pkg/arch/src/

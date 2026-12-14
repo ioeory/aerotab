@@ -1,0 +1,63 @@
+[package]
+name = "aerotab-remote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.94"
+
+[[bin]]
+name = "aerotab-remote-helper"
+path = "src/main.rs"
+
+[features]
+default = ["audio"]
+audio = ["dep:ironrdp-rdpsnd-native"]
+
+[dependencies]
+tokio = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+zeroize = { workspace = true }
+
+axum = { version = "0.8", features = ["ws"] }
+subtle = "2"
+lz4_flex = "0.14"
+
+# Pure-Rust RDP stack (IronRDP)
+ironrdp-core = "0.3"
+ironrdp-pdu = "0.11"
+ironrdp-svc = "0.10"
+ironrdp-dvc = "0.10"
+ironrdp-connector = "0.12"
+ironrdp-session = "0.14"
+ironrdp-tokio = "0.12"
+ironrdp-tls = { version = "0.3", features = ["rustls-ring"] }
+ironrdp-egfx = "0.5"
+ironrdp-cliprdr = "0.9"
+ironrdp-displaycontrol = "0.11"
+ironrdp-rdpsnd = "0.11"
+ironrdp-rdpsnd-native = { version = "0.9", default-features = false, optional = true }
+ironrdp-rdpdr = "0.9"
+ironrdp-rdpdr-native = "0.9"
+ironrdp-graphics = "0.11"
+ironrdp-input = "0.9"
+
+# TLS for VNC VeNCrypt (shares rustls/ring stack)
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+sha2 = "=0.10.9"
+x509-cert = "0.3"
+des = "0.8"
+
+# Pure-Rust VNC stack
+vnc-rs = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+# Required by ironrdp-rdpsnd-native's IMMDevice::Activate (*const PROPVARIANT) on windows 0.62.
+windows = { version = "0.62", features = ["Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }

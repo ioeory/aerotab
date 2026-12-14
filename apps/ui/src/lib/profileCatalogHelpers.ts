@@ -79,6 +79,15 @@ export interface ProfileEditorDraft {
   inherit: SshInheritField[];
   remoteSshProfileId: string;
   localBindPort: number | '';
+  remoteUsername: string;
+  remoteDomain: string;
+  remoteAuthMode: 'password' | 'vault';
+  remotePassword: string;
+  remoteVaultEntryId: string;
+  remoteIgnoreCert: boolean;
+  rdpAudio: boolean;
+  remoteScaleMode: 'dynamic' | 'fit' | 'actual';
+  remotePreferExternal: boolean;
 }
 
 export function profileToEditorDraft(profile?: StoredProfile, group = ''): ProfileEditorDraft {
@@ -94,7 +103,16 @@ export function profileToEditorDraft(profile?: StoredProfile, group = ''): Profi
     jumpProfileIds: profile?.kind === 'ssh' ? [...(profile.ssh.jump_profile_ids ?? [])] : [],
     proxyId: profile?.kind === 'ssh' ? profile.ssh.proxy_id ?? '' : '',
     inherit: profile?.kind === 'ssh' ? [...(profile.ssh.inherit ?? [])] : !profile && group.trim() ? ['user', 'port', 'auth', 'proxy_id', 'jump'] : [],
-    remoteSshProfileId: remote?.ssh_profile_id ?? '', localBindPort: remote?.local_bind_port ?? '',
+    remoteSshProfileId: remote?.ssh_profile_id ?? '', localBindPort: remote?.local_bind_port && remote.local_bind_port > 0 ? remote.local_bind_port : '',
+    remoteUsername: remote?.username ?? '',
+    remoteDomain: remote?.domain ?? '',
+    remoteAuthMode: remote?.vault_entry_id ? 'vault' : 'password',
+    remotePassword: remote?.password ?? '',
+    remoteVaultEntryId: remote?.vault_entry_id ?? '',
+    remoteIgnoreCert: !!remote?.ignore_cert,
+    rdpAudio: remote?.rdp_audio ?? true,
+    remoteScaleMode: remote?.scale_mode ?? 'dynamic',
+    remotePreferExternal: !!remote?.prefer_external,
   };
 }
 
@@ -105,7 +123,21 @@ export function profileFromEditorDraft(draft: ProfileEditorDraft, id: string): S
     icon: draft.icon ? { ...draft.icon } : null,
   };
   if (draft.kind === 'ssh') return { ...base, kind: 'ssh', ssh: { ...(draft.inherit.length ? { inherit: [...draft.inherit] } : {}), host: draft.host, port: Number(draft.port) || 22, user: draft.user, auth: authFromDraft(draft.auth), jump_via: JSON.parse(JSON.stringify(draft.jumps)), ...(draft.jumpProfileIds.length ? { jump_profile_ids: [...draft.jumpProfileIds] } : {}), ...(draft.proxyId ? { proxy_id: draft.proxyId } : {}) } };
-  const remote = { host: draft.host, port: Number(draft.port) || (draft.kind === 'rdp' ? 3389 : 5900), ssh_profile_id: draft.remoteSshProfileId.trim() || null, local_bind_port: draft.localBindPort === '' ? undefined : Number(draft.localBindPort) || undefined };
+  const remote = {
+    host: draft.host,
+    port: Number(draft.port) || (draft.kind === 'rdp' ? 3389 : 5900),
+    ssh_profile_id: draft.remoteSshProfileId.trim() || null,
+    local_bind_port: draft.localBindPort === '' || Number(draft.localBindPort) <= 0 ? undefined : Number(draft.localBindPort),
+    ...(draft.remoteUsername?.trim() ? { username: draft.remoteUsername.trim() } : {}),
+    ...(draft.kind === 'rdp' && draft.remoteDomain?.trim() ? { domain: draft.remoteDomain.trim() } : {}),
+    ...(draft.remoteAuthMode === 'vault'
+      ? (draft.remoteVaultEntryId?.trim() ? { vault_entry_id: draft.remoteVaultEntryId.trim() } : {})
+      : (draft.remotePassword ? { password: draft.remotePassword } : {})),
+    ...(draft.remoteIgnoreCert ? { ignore_cert: true } : {}),
+    ...(draft.kind === 'rdp' && draft.rdpAudio === false ? { rdp_audio: false } : {}),
+    ...(draft.remoteScaleMode && draft.remoteScaleMode !== 'dynamic' ? { scale_mode: draft.remoteScaleMode } : {}),
+    ...(draft.remotePreferExternal ? { prefer_external: true } : {}),
+  };
   return draft.kind === 'rdp' ? { ...base, kind: 'rdp', rdp: remote } : { ...base, kind: 'vnc', vnc: remote };
 }
 

@@ -98,6 +98,16 @@ esac
 
 echo "Building AeroTab${version:+ ${version}} .deb for ${arch} (bundles=${bundles})..."
 
+host_triple="$(rustc -vV | awk '/^host:/{print $2}')"
+remote_args=(--release -p aerotab-remote)
+if ! pkg-config --exists alsa 2>/dev/null; then
+  echo "alsa dev headers not found; building aerotab-remote-helper with --no-default-features (audio disabled)"
+  remote_args+=(--no-default-features)
+fi
+cargo build "${remote_args[@]}"
+mkdir -p src-tauri/bin
+cp target/release/aerotab-remote-helper "src-tauri/bin/aerotab-remote-helper-${host_triple}"
+
 (
   cd src-tauri
   cargo tauri build \

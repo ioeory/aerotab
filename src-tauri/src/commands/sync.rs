@@ -859,8 +859,8 @@ pub(super) fn register_sync(dispatcher: &Dispatcher, state: Arc<AppState>) {
                     .map_err(|e| internal(e.to_string()))?;
                 }
                 if groups.contains(&Group::Notes) {
-                    if let Some(notes) = st.notes.lock().await.as_ref() {
-                        crate::sync::bridge::preview_notes(notes, &staged)
+                    if let Some(notes) = st.get_or_open_notes().await.map_err(internal)? {
+                        crate::sync::bridge::preview_notes(&notes, &staged)
                             .await
                             .map_err(|e| internal(e.to_string()))?;
                     }
@@ -1084,10 +1084,9 @@ pub(super) async fn require_completed_sync_setup(
             }
             if groups.contains(&Group::Notes) {
                 let store = st
-                    .notes
-                    .lock()
+                    .get_or_open_notes()
                     .await
-                    .clone()
+                    .map_err(internal)?
                     .ok_or_else(|| internal("notes store unavailable"))?;
                 if store.sync_paused()
                     || result["notesRevision"].as_u64()
@@ -1175,7 +1174,11 @@ pub(super) async fn run_sync_now_cycle(
     let settings = require_settings(st).await.ok();
     let vault = st.vault.lock().await.clone();
     let plugins = st.wasm_host.list().await;
-    let notes_store = st.notes.lock().await.clone();
+    let notes_store = if groups.contains(&Group::Notes) {
+        st.get_or_open_notes().await.map_err(internal)?
+    } else {
+        st.notes.lock().await.clone()
+    };
     let notes_revision = if groups.contains(&Group::Notes) {
         let store = notes_store
             .as_ref()

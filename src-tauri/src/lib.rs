@@ -30,6 +30,7 @@ pub mod profile_health;
 pub mod profile_inheritance;
 pub mod proxy_transport;
 pub mod remote;
+pub mod remote_session;
 pub mod remote_transfer;
 pub mod scripts;
 pub mod secret;

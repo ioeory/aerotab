@@ -61,17 +61,105 @@ async fn check_profile(
             }
         }
         ProfileKind::Rdp { rdp } | ProfileKind::Vnc { spec: rdp } => {
-            checks.push(ProfileHealthCheck {
-                name: "Remote desktop".into(),
-                status: HealthStatus::Ok,
-                message: format!("{}:{} (use remote.openProfile)", rdp.host, rdp.port),
-            });
+            if rdp.host.trim().is_empty() {
+                push_check(
+                    &mut checks,
+                    "Remote desktop",
+                    HealthStatus::Error,
+                    "host is empty",
+                );
+            } else if rdp.port == 0 {
+                push_check(
+                    &mut checks,
+                    "Remote desktop",
+                    HealthStatus::Error,
+                    "port is 0",
+                );
+            } else {
+                push_check(
+                    &mut checks,
+                    "Remote desktop",
+                    HealthStatus::Ok,
+                    format!("{}:{}", rdp.host, rdp.port),
+                );
+            }
+            if let Some(entry_id) = rdp
+                .vault_entry_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                match vault.as_ref() {
+                    Some(v) if v.is_unlocked().await => match v.get(entry_id).await {
+                        Ok(_) => push_check(
+                            &mut checks,
+                            "Vault",
+                            HealthStatus::Ok,
+                            "Credentials found in Vault",
+                        ),
+                        Err(_) => push_check(
+                            &mut checks,
+                            "Vault",
+                            HealthStatus::Error,
+                            format!("Vault entry `{entry_id}` not found"),
+                        ),
+                    },
+                    Some(_) => push_check(
+                        &mut checks,
+                        "Vault",
+                        HealthStatus::Warning,
+                        "Vault is locked; unlock before connecting",
+                    ),
+                    None => push_check(
+                        &mut checks,
+                        "Vault",
+                        HealthStatus::Warning,
+                        "Vault store not configured",
+                    ),
+                }
+            }
+            if rdp.ignore_cert {
+                push_check(
+                    &mut checks,
+                    "TLS",
+                    HealthStatus::Warning,
+                    "TLS certificate verification is skipped for this profile",
+                );
+            }
             if rdp.ssh_profile_id.is_some() {
-                checks.push(ProfileHealthCheck {
-                    name: "SSH tunnel".into(),
-                    status: HealthStatus::Ok,
-                    message: "Will forward via linked SSH profile".into(),
-                });
+                push_check(
+                    &mut checks,
+                    "SSH tunnel",
+                    HealthStatus::Ok,
+                    "Will forward via linked SSH profile",
+                );
+            } else if connect && !rdp.host.trim().is_empty() && rdp.port > 0 {
+                let target = format!("{}:{}", rdp.host, rdp.port);
+                match timeout(
+                    Duration::from_secs(5),
+                    tokio::net::TcpStream::connect(&target),
+                )
+                .await
+                {
+                    Ok(Ok(_)) => push_check(
+                        &mut checks,
+                        "Connect",
+                        HealthStatus::Ok,
+                        "TCP endpoint reachable",
+                    ),
+                    Ok(Err(err)) => push_check(
+                        &mut checks,
+                        "Connect",
+                        HealthStatus::Error,
+                        format!("TCP connect failed: {err}"),
+                    ),
+                    Err(_) => push_check(
+                        &mut checks,
+                        "Connect",
+                        HealthStatus::Error,
+                        "TCP connect timed out",
+                    ),
+                }
             }
         }
     }
@@ -367,5 +455,37 @@ mod tests {
             .checks
             .iter()
             .any(|check| check.status == HealthStatus::Ok && check.message.contains("agent auth")));
+    }
+
+    #[tokio::test]
+    async fn checks_rdp_host_port_and_ignore_cert_warning() {
+        let p = Profile {
+            schema_version: 1,
+            id: Uuid::new_v4(),
+            name: "win".into(),
+            group: None,
+            tags: vec![],
+            note: None,
+            icon: None,
+            favorite: false,
+            spec: ProfileKind::Rdp {
+                rdp: crate::profile::RemoteDesktopSpec {
+                    host: "10.0.0.2".into(),
+                    port: 3389,
+                    ignore_cert: true,
+                    ..Default::default()
+                },
+            },
+        };
+        let res = check_profile(p, None, false, None).await;
+        assert_eq!(res.status, HealthStatus::Warning);
+        assert!(res
+            .checks
+            .iter()
+            .any(|c| c.name == "Remote desktop" && c.status == HealthStatus::Ok));
+        assert!(res
+            .checks
+            .iter()
+            .any(|c| c.name == "TLS" && c.status == HealthStatus::Warning));
     }
 }

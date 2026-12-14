@@ -80,7 +80,6 @@
     ev.preventDefault();
     ev.stopPropagation();
     if (busy) return;
-    if (profile.kind === 'rdp' || profile.kind === 'vnc') return;
     menuReturnFocus = ev.currentTarget instanceof HTMLElement ? ev.currentTarget : inputEl;
     const rect = menuReturnFocus?.getBoundingClientRect();
     menuX = ev instanceof MouseEvent && ev.button === 2 ? ev.clientX : (rect?.left ?? 8);
@@ -407,7 +406,7 @@
     if (ev.defaultPrevented || ev.isComposing || ev.getModifierState?.('AltGraph')) return;
     if (busy) { ev.preventDefault(); return; }
     const selected = navItems[hover];
-    if (canSplit && selected?.kind === 'profile' && selected.profile.kind !== 'rdp' && selected.profile.kind !== 'vnc') {
+    if (canSplit && selected?.kind === 'profile') {
       const split = ([
         ['split-right', 'row', 'after'], ['split-left', 'row', 'before'],
         ['split-down', 'col', 'after'], ['split-up', 'col', 'before'],

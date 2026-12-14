@@ -18,6 +18,10 @@ fi
 
 rustup target add "$target" >/dev/null
 
+cargo xwin build --release --target "$target" -p aerotab-remote
+mkdir -p src-tauri/bin
+cp "target/${target}/release/aerotab-remote-helper.exe" "src-tauri/bin/aerotab-remote-helper-${target}.exe"
+
 (
   cd src-tauri
   cargo tauri build \
