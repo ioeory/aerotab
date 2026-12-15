@@ -28,6 +28,8 @@
   let updateAvailable = $state<{ version: string; current: string; notes?: string } | null>(null);
   let updateBusy = $state(false);
   let locale = $state<LocaleSetting>('system');
+  let proxyMode = $state<'system' | 'direct' | 'custom'>('system');
+  let proxyUrl = $state('');
   let remoteDefaultMode = $state<'builtin' | 'external'>('builtin');
   let diagnosticsBusy = $state(false);
   let diagnosticsStatus = $state('');
@@ -140,14 +142,20 @@
     try {
       const r = await rpc.call<{ value: unknown }>('settings.get', { key: 'application' });
       if (r.value && typeof r.value === 'object') {
-        const configured = (r.value as Record<string, unknown>).locale;
+        const obj = r.value as Record<string, unknown>;
+        const configured = obj.locale;
         if (configured === 'system' || configured === 'en' || configured === 'zh-CN') {
           locale = configured;
         }
+        const pm = obj.proxyMode;
+        proxyMode = pm === 'direct' || pm === 'custom' ? pm : 'system';
+        proxyUrl = typeof obj.proxyUrl === 'string' ? obj.proxyUrl : '';
       }
       i18n.setLocale(locale);
     } catch {
       locale = 'system';
+      proxyMode = 'system';
+      proxyUrl = '';
       i18n.setLocale(locale);
     }
     try {
@@ -162,7 +170,14 @@
   }
 
   async function saveApplicationSettings() {
-    await rpc.call('settings.set', { key: 'application', value: { locale } });
+    await rpc.call('settings.set', {
+      key: 'application',
+      value: {
+        locale,
+        proxyMode,
+        proxyUrl: proxyUrl.trim(),
+      },
+    });
     if (isDesktopRuntime()) {
       await rpc.call('settings.set', { key: 'remoteDesktop', value: { defaultMode: remoteDefaultMode } });
       document.dispatchEvent(new CustomEvent('aerotab:settings-changed'));
@@ -173,6 +188,16 @@
   async function changeLocale(next: LocaleSetting) {
     locale = next;
     i18n.setLocale(locale);
+    settingsCoord.markDirty('application');
+  }
+
+  function changeProxyMode(next: 'system' | 'direct' | 'custom') {
+    proxyMode = next;
+    settingsCoord.markDirty('application');
+  }
+
+  function changeProxyUrl(next: string) {
+    proxyUrl = next;
     settingsCoord.markDirty('application');
   }
 
@@ -214,6 +239,37 @@
       {/each}
     </select>
     <div class="help">{i18n.t('application.languageHelp')}</div>
+  </div>
+
+  <div>
+    <div class="section-h">{i18n.t('application.networkProxy.title')}</div>
+    <label for="app-proxy-mode" class="lbl">{i18n.t('application.networkProxy.mode')}</label>
+    <select
+      id="app-proxy-mode"
+      bind:value={proxyMode}
+      onchange={(event) => changeProxyMode((event.currentTarget as HTMLSelectElement).value as 'system' | 'direct' | 'custom')}
+      class="select"
+    >
+      <option value="system">{i18n.t('application.networkProxy.system')}</option>
+      <option value="direct">{i18n.t('application.networkProxy.direct')}</option>
+      <option value="custom">{i18n.t('application.networkProxy.custom')}</option>
+    </select>
+    {#if proxyMode === 'custom'}
+      <label for="app-proxy-url" class="lbl mt-2">{i18n.t('application.networkProxy.url')}</label>
+      <input
+        id="app-proxy-url"
+        type="text"
+        class="input"
+        value={proxyUrl}
+        oninput={(event) => changeProxyUrl((event.currentTarget as HTMLInputElement).value)}
+        placeholder={i18n.t('application.networkProxy.urlPlaceholder')}
+        autocomplete="off"
+        autocorrect="off"
+        autocapitalize="none"
+        spellcheck="false"
+      />
+    {/if}
+    <div class="help">{i18n.t('application.networkProxy.help')}</div>
   </div>
 
   {#if isDesktopRuntime()}

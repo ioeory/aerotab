@@ -4,7 +4,7 @@ members = ["crates/aerotab-shared", "crates/aerotab-remote", "src-tauri", "tools
 exclude = ["third_party/tao", "apps/mobile/rust"]
 
 [workspace.package]
-version = "0.4.4"
+version = "0.4.5"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/ioe/aerotab"
@@ -32,7 +32,7 @@ rand = "0.8"
 zeroize = "1"
 
 # Networking
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json", "system-proxy", "socks"] }
 
 # SSH
 russh = "0.45"

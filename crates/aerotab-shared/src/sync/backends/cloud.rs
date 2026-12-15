@@ -1,15 +1,112 @@
 //! Shared cloud transport: bounded retries, sanitized failures, and legacy record adapter.
 use super::super::{blob::BlobStore, Group, RecordId, SyncBackend, SyncError};
 use async_trait::async_trait;
-use reqwest::{Client, Request, Response, StatusCode};
-use std::{sync::Arc, time::Duration};
+use reqwest::{Client, ClientBuilder, Proxy, Request, Response, StatusCode};
+use std::{
+    sync::{Arc, OnceLock, RwLock},
+    time::Duration,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppProxyConfig {
+    /// `"system"` (default), `"direct"`, or `"custom"`.
+    pub mode: String,
+    /// Custom proxy URL when `mode == "custom"` (`http://`, `https://`, `socks5://`, `socks5h://`).
+    pub url: String,
+}
+
+impl Default for AppProxyConfig {
+    fn default() -> Self {
+        Self {
+            mode: "system".into(),
+            url: String::new(),
+        }
+    }
+}
+
+static APP_PROXY: OnceLock<RwLock<AppProxyConfig>> = OnceLock::new();
+
+fn app_proxy_lock() -> &'static RwLock<AppProxyConfig> {
+    APP_PROXY.get_or_init(|| RwLock::new(AppProxyConfig::default()))
+}
+
+pub fn get_app_proxy() -> AppProxyConfig {
+    app_proxy_lock()
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+pub fn set_app_proxy(config: AppProxyConfig) {
+    if let Ok(mut guard) = app_proxy_lock().write() {
+        *guard = config;
+    }
+}
+
+pub fn parse_app_proxy_from_settings(value: &serde_json::Value) -> AppProxyConfig {
+    let mode = value
+        .get("proxyMode")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|m| matches!(*m, "system" | "direct" | "custom"))
+        .unwrap_or("system")
+        .to_owned();
+    let url = value
+        .get("proxyUrl")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_owned();
+    AppProxyConfig { mode, url }
+}
+
+pub fn validate_app_proxy(config: &AppProxyConfig) -> Result<(), String> {
+    match config.mode.as_str() {
+        "system" | "direct" => Ok(()),
+        "custom" => {
+            let trimmed = config.url.trim();
+            if trimmed.is_empty() {
+                return Err("Custom proxy URL is required".into());
+            }
+            let lower = trimmed.to_ascii_lowercase();
+            if !(lower.starts_with("http://")
+                || lower.starts_with("https://")
+                || lower.starts_with("socks5://")
+                || lower.starts_with("socks5h://"))
+            {
+                return Err(
+                    "Proxy URL must start with http://, https://, socks5://, or socks5h://".into(),
+                );
+            }
+            Proxy::all(trimmed)
+                .map(|_| ())
+                .map_err(|e| format!("Invalid proxy URL: {e}"))
+        }
+        other => Err(format!("Unsupported proxy mode: {other}")),
+    }
+}
+
+pub fn apply_app_proxy(builder: ClientBuilder) -> Result<ClientBuilder, SyncError> {
+    let cfg = get_app_proxy();
+    match cfg.mode.as_str() {
+        "direct" => Ok(builder.no_proxy()),
+        "custom" if !cfg.url.trim().is_empty() => {
+            let proxy = Proxy::all(cfg.url.trim())
+                .map_err(|e| SyncError::Transport(format!("invalid app proxy: {e}")))?;
+            Ok(builder.no_proxy().proxy(proxy))
+        }
+        _ => Ok(builder),
+    }
+}
 
 pub fn client() -> Result<Client, SyncError> {
-    Client::builder()
-        .timeout(Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| SyncError::Transport("cloud HTTP client unavailable".into()))
+    apply_app_proxy(
+        Client::builder()
+            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none()),
+    )?
+    .build()
+    .map_err(|_| SyncError::Transport("cloud HTTP client unavailable".into()))
 }
 
 pub async fn send(client: &Client, request: Request) -> Result<Response, SyncError> {
@@ -151,5 +248,51 @@ impl SyncBackend for CloudRecords {
         self.0
             .delete_blob(&format!("{}/{}.bin", group.as_str(), id.0))
             .await
+    }
+}
+
+#[cfg(test)]
+mod proxy_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn app_proxy_validation_accepts_system_direct_and_http_or_socks5_custom() {
+        assert!(validate_app_proxy(&AppProxyConfig::default()).is_ok());
+        assert!(validate_app_proxy(&AppProxyConfig {
+            mode: "direct".into(),
+            url: String::new(),
+        })
+        .is_ok());
+        assert!(validate_app_proxy(&AppProxyConfig {
+            mode: "custom".into(),
+            url: "http://127.0.0.1:7890".into(),
+        })
+        .is_ok());
+        assert!(validate_app_proxy(&AppProxyConfig {
+            mode: "custom".into(),
+            url: "socks5h://127.0.0.1:7891".into(),
+        })
+        .is_ok());
+        assert!(validate_app_proxy(&AppProxyConfig {
+            mode: "custom".into(),
+            url: String::new(),
+        })
+        .is_err());
+        assert!(validate_app_proxy(&AppProxyConfig {
+            mode: "custom".into(),
+            url: "ftp://127.0.0.1:21".into(),
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn parse_app_proxy_defaults_unknown_mode_to_system() {
+        let cfg = parse_app_proxy_from_settings(&json!({
+            "proxyMode": "weird",
+            "proxyUrl": "  socks5://127.0.0.1:1080  "
+        }));
+        assert_eq!(cfg.mode, "system");
+        assert_eq!(cfg.url, "socks5://127.0.0.1:1080");
     }
 }

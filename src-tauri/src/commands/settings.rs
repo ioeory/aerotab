@@ -29,6 +29,11 @@ pub(super) async fn validate_setting_write(
             "AI configuration must use device-local ai.config / keyring RPCs",
         ));
     }
+    if key == "application" {
+        let proxy = aerotab_shared::sync::backends::cloud::parse_app_proxy_from_settings(value);
+        aerotab_shared::sync::backends::cloud::validate_app_proxy(&proxy)
+            .map_err(invalid_params)?;
+    }
     if key == crate::profile_inheritance::SETTINGS_KEY {
         let defaults = crate::profile_inheritance::parse_defaults(value).map_err(invalid_params)?;
         let profiles = match st.profiles.lock().await.clone() {
@@ -126,6 +131,13 @@ pub(super) fn register_settings(dispatcher: &Dispatcher, state: Arc<AppState>) {
                 store
                     .set(&p.key, &p.value)
                     .map_err(|e| internal(e.to_string()))?;
+                if p.key == "application" {
+                    let proxy =
+                        aerotab_shared::sync::backends::cloud::parse_app_proxy_from_settings(
+                            &p.value,
+                        );
+                    aerotab_shared::sync::backends::cloud::set_app_proxy(proxy);
+                }
                 Ok(Value::Null)
             }
         });

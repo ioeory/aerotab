@@ -85,6 +85,7 @@
   let s3SecretKey = $state('');
   let s3SessionToken = $state('');
   let driveClientId = $state('');
+  let driveClientSecret = $state('');
   let drivePrefix = $state('aerotab');
   let cloudPreview = $state<{ objects: number; bytes: number } | null>(null);
   // Git
@@ -338,6 +339,7 @@
   let rewriteConfirmation = $state('');
 
   let busy = $state(false);
+  let syncingNow = $state(false);
   let info = $state('');
   let infoTone = $state<'info' | 'ok' | 'err'>('info');
 
@@ -768,9 +770,15 @@
 
   async function authorizeDrive() {
     busy = true;
+    setSyncInfo('info', i18n.t('sync.cloudAuthorize'));
     try {
-      await rpc.call('sync.driveAuthorize', { client_id: driveClientId });
+      const authParams: Record<string, string> = { client_id: driveClientId.trim() };
+      if (driveClientSecret.trim()) {
+        authParams.client_secret = driveClientSecret.trim();
+      }
+      await rpc.call('sync.driveAuthorize', authParams);
       await rpc.call('sync.driveFinishAuthorization', {});
+      driveClientSecret = '';
       firstSyncApproved = false;
       approvedTarget = '';
       previewAccepted = false;
@@ -930,6 +938,7 @@
     }
 
     busy = true;
+    syncingNow = true;
     setSyncInfo('info', i18n.t('sync.syncing'));
     try {
       let stats: Record<string, unknown>;
@@ -968,6 +977,7 @@
       onError(`sync now: ${message}`);
     } finally {
       busy = false;
+      syncingNow = false;
     }
   }
 
@@ -1396,8 +1406,8 @@
         disabled={busy || !configured}
         onclick={() => void syncNow()}
       >
-        <RefreshCw size={14} class={busy ? 'spin-icon' : ''} aria-hidden="true" />
-        {busy ? i18n.t('sync.syncing') : i18n.t('sync.syncNow')}
+        <RefreshCw size={14} class={syncingNow ? 'spin-icon' : ''} aria-hidden="true" />
+        {syncingNow ? i18n.t('sync.syncing') : i18n.t('sync.syncNow')}
       </button>
     </div>
 
@@ -1936,6 +1946,20 @@
               {i18n.t('sync.cloudAuthorize')}
             </button>
           </div>
+        </div>
+        <div class="field">
+          <label class="lbl" for="drive-client-secret">OAuth client secret</label>
+          <input
+            id="drive-client-secret"
+            type="password"
+            class="input"
+            bind:value={driveClientSecret}
+            placeholder="Google Desktop OAuth client secret"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+          />
         </div>
         <details class="sync-details">
           <summary>{i18n.t('sync.driveAdvancedSummary')}</summary>

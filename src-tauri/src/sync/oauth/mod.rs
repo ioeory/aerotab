@@ -171,10 +171,10 @@ fn validate_https_url(
 }
 
 fn no_redirect_client() -> Result<reqwest::Client, OAuthError> {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(Into::into)
+    let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    let builder = aerotab_shared::sync::backends::cloud::apply_app_proxy(builder)
+        .map_err(|e| OAuthError::Http(e.to_string()))?;
+    builder.build().map_err(Into::into)
 }
 
 async fn github_device_start(client_id: &str) -> Result<DeviceFlowStart, OAuthError> {

@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub const ACCOUNT: &str = "sync.drive.oauth";
+pub const CLIENT_SECRET_ACCOUNT: &str = "sync.drive.clientSecret";
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.appdata";
 
 #[cfg(test)]
@@ -147,6 +148,7 @@ mod tests {
             refresh_token: "mock-refresh".into(),
             expires_at: 0,
             client_id: "mock-client".into(),
+            client_secret: None,
         };
         let token = refresh_token(token, "mock-client", &endpoint)
             .await
@@ -157,6 +159,27 @@ mod tests {
         assert!(requests[0].contains("grant_type=refresh_token"));
         assert!(!requests[0].contains("client_secret"));
     }
+    #[tokio::test]
+    async fn refresh_includes_client_secret_when_present() {
+        let (endpoint, server) = test_http_server(vec![(
+            200,
+            r#"{"access_token":"new-access","expires_in":3600}"#.into(),
+        )])
+        .await;
+        let token = Token {
+            access_token: "expired".into(),
+            refresh_token: "mock-refresh".into(),
+            expires_at: 0,
+            client_id: "mock-client".into(),
+            client_secret: Some("desktop-secret".into()),
+        };
+        let token = refresh_token(token, "mock-client", &endpoint)
+            .await
+            .unwrap();
+        assert_eq!(token.access_token, "new-access");
+        let requests = server.await.unwrap();
+        assert!(requests[0].contains("client_secret=desktop-secret"));
+    }
 }
 #[derive(Serialize, Deserialize)]
 pub struct Token {
@@ -164,6 +187,8 @@ pub struct Token {
     pub refresh_token: String,
     pub expires_at: i64,
     pub client_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
 }
 fn random() -> String {
     let mut b = [0; 32];
@@ -196,15 +221,29 @@ pub async fn refresh_token(
         return Ok(token);
     }
     let client = cloud::client()?;
+    let secret = token
+        .client_secret
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            secret::get_secret(CLIENT_SECRET_ACCOUNT)
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        });
+    let mut form: Vec<(&str, &str)> = vec![
+        ("client_id", client_id),
+        ("refresh_token", &token.refresh_token),
+        ("grant_type", "refresh_token"),
+    ];
+    if let Some(ref sec) = secret {
+        form.push(("client_secret", sec.as_str()));
+    }
     let response = cloud::send(
         &client,
         client
             .post(endpoint)
-            .form(&[
-                ("client_id", client_id),
-                ("refresh_token", &token.refresh_token),
-                ("grant_type", "refresh_token"),
-            ])
+            .form(&form)
             .build()
             .map_err(cloud::transport)?,
     )
@@ -229,9 +268,17 @@ pub struct Pending {
     pub state: String,
     pub redirect: String,
     pub client_id: String,
+    pub client_secret: Option<String>,
 }
 impl Pending {
     pub async fn start(client_id: String) -> Result<Self, SyncError> {
+        Self::start_with_secret(client_id, None).await
+    }
+
+    pub async fn start_with_secret(
+        client_id: String,
+        client_secret: Option<String>,
+    ) -> Result<Self, SyncError> {
         if client_id.trim().is_empty() {
             return Err(SyncError::Transport(
                 "Google Desktop OAuth client ID required".into(),
@@ -267,6 +314,14 @@ impl Pending {
             state,
             redirect,
             client_id,
+            client_secret: client_secret.and_then(|s| {
+                let t = s.trim().to_owned();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t)
+                }
+            }),
         })
     }
     pub async fn finish(self) -> Result<(), SyncError> {
@@ -334,22 +389,34 @@ impl Pending {
             break params.get("code").cloned().ok_or(SyncError::Auth)?;
         };
         let client = cloud::client()?;
-        let request = client
+        let mut form: Vec<(&str, &str)> = vec![
+            ("client_id", self.client_id.as_str()),
+            ("code", code.as_str()),
+            ("code_verifier", self.verifier.as_str()),
+            ("redirect_uri", self.redirect.as_str()),
+            ("grant_type", "authorization_code"),
+        ];
+        if let Some(ref sec) = self.client_secret {
+            form.push(("client_secret", sec.as_str()));
+        }
+        let response = client
             .post(endpoint)
-            .form(&[
-                ("client_id", self.client_id.as_str()),
-                ("code", code.as_str()),
-                ("code_verifier", self.verifier.as_str()),
-                ("redirect_uri", self.redirect.as_str()),
-                ("grant_type", "authorization_code"),
-            ])
-            .build()
-            .map_err(cloud::transport)?;
-        let value: serde_json::Value = cloud::send(&client, request)
-            .await?
-            .json()
+            .form(&form)
+            .send()
             .await
-            .map_err(cloud::transport)?;
+            .map_err(|e| SyncError::Transport(format!("Drive token exchange failed: {e}")))?;
+        let status = response.status();
+        let value: serde_json::Value = response.json().await.map_err(cloud::transport)?;
+        if !status.is_success() {
+            let err = value["error"].as_str().unwrap_or("oauth_error");
+            let desc = value["error_description"]
+                .as_str()
+                .unwrap_or("Google OAuth token exchange rejected");
+            return Err(SyncError::Transport(format!(
+                "Google OAuth HTTP {} ({err}): {desc}",
+                status.as_u16()
+            )));
+        }
         let token = Token {
             access_token: value["access_token"]
                 .as_str()
@@ -362,6 +429,7 @@ impl Pending {
             expires_at: chrono::Utc::now().timestamp()
                 + value["expires_in"].as_i64().unwrap_or(3600),
             client_id: self.client_id,
+            client_secret: self.client_secret,
         };
         Ok(token)
     }

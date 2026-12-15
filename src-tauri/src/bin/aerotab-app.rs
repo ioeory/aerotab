@@ -1711,6 +1711,17 @@ fn main() {
                 });
                 match settings_open {
                     Ok(s) => {
+                        if let Ok(Some(app_cfg)) = s.get("application") {
+                            let proxy =
+                                aerotab_shared::sync::backends::cloud::parse_app_proxy_from_settings(
+                                    &app_cfg,
+                                );
+                            if aerotab_shared::sync::backends::cloud::validate_app_proxy(&proxy)
+                                .is_ok()
+                            {
+                                aerotab_shared::sync::backends::cloud::set_app_proxy(proxy);
+                            }
+                        }
                         desktop_settings_store = Some(s.clone());
                         *state.settings.lock().await = Some(s);
                     }

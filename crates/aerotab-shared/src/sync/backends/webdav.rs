@@ -39,11 +39,19 @@ impl WebDavBackend {
         user: Option<String>,
         password: Option<String>,
     ) -> Self {
-        let client = Client::builder()
+        let builder = Client::builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
-            .user_agent(concat!("aerotab-core/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("aerotab-core/", env!("CARGO_PKG_VERSION")));
+        let client = super::cloud::apply_app_proxy(builder)
+            .unwrap_or_else(|_| {
+                Client::builder()
+                    .https_only(true)
+                    .redirect(reqwest::redirect::Policy::none())
+                    .timeout(Duration::from_secs(30))
+                    .user_agent(concat!("aerotab-core/", env!("CARGO_PKG_VERSION")))
+            })
             .build()
             .expect("reqwest client build");
         let mut base = base_url.into();

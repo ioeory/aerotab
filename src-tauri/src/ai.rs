@@ -654,9 +654,11 @@ async fn model_turn(
             "chat/completions"
         }
     );
-    let client = reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(10))
+        .connect_timeout(Duration::from_secs(10));
+    let client = aerotab_shared::sync::backends::cloud::apply_app_proxy(builder)
+        .map_err(err)?
         .build()
         .map_err(err)?;
     let mut req = client.post(url).json(&payload);

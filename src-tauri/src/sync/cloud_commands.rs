@@ -277,9 +277,31 @@ pub(crate) fn register(dispatcher: &Dispatcher, state: Arc<AppState>) {
                     .as_str()
                     .ok_or_else(|| invalid_params("client_id required"))?
                     .to_string();
-                let flow = crate::sync::oauth::drive::Pending::start(client_id)
-                    .await
-                    .map_err(|e| internal(e.to_string()))?;
+                let client_secret = params["client_secret"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                if let Some(ref secret) = client_secret {
+                    crate::secret::set_secret(
+                        crate::sync::oauth::drive::CLIENT_SECRET_ACCOUNT,
+                        secret,
+                    )
+                    .map_err(|e| {
+                        internal(format!("Drive client secret keyring write failed: {e}"))
+                    })?;
+                }
+                let effective_secret = client_secret.or_else(|| {
+                    crate::secret::get_secret(crate::sync::oauth::drive::CLIENT_SECRET_ACCOUNT)
+                        .ok()
+                        .filter(|s| !s.trim().is_empty())
+                });
+                let flow = crate::sync::oauth::drive::Pending::start_with_secret(
+                    client_id,
+                    effective_secret,
+                )
+                .await
+                .map_err(|e| internal(e.to_string()))?;
                 let url = flow.url.clone();
                 #[cfg(target_os = "windows")]
                 let opened = std::process::Command::new("rundll32.exe")

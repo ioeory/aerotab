@@ -249,10 +249,12 @@ struct Id {
 }
 async fn models(provider: &Provider, key: Option<&str>) -> Result<Vec<String>, String> {
     provider.validate()?;
-    let client = reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(15));
+    let client = aerotab_shared::sync::backends::cloud::apply_app_proxy(builder)
+        .map_err(|e| e.to_string())?
         .build()
         .map_err(|_| "Model client unavailable")?;
     let mut request = client.get(format!(
