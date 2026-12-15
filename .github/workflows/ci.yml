@@ -504,6 +504,7 @@ jobs:
             - aerotab-${{ steps.appver.outputs.version }}-1-aarch64.pkg.tar.zst (Arch Linux ARM64)
             - AeroTab_${{ steps.appver.outputs.version }}_x64-setup.exe (Windows x86_64)
             - AeroTab_${{ steps.appver.outputs.version }}_x64.dmg (macOS Intel)
+            - AeroTab_${{ steps.appver.outputs.version }}_android.apk (Android ARM64/x86_64)
             - AeroTab_${{ steps.appver.outputs.version }}_aarch64.dmg (macOS Apple Silicon)
 
             **Web Terminal Docker Image (linux/amd64, linux/arm64):**
