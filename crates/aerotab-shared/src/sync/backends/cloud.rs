@@ -142,10 +142,28 @@ pub async fn send(client: &Client, request: Request) -> Result<Response, SyncErr
                 {
                     return Ok(response);
                 }
-                return Err(SyncError::Transport(format!(
-                    "cloud HTTP {}",
-                    status.as_u16()
-                )));
+                let snippet = response
+                    .text()
+                    .await
+                    .ok()
+                    .and_then(|body| {
+                        serde_json::from_str::<serde_json::Value>(&body)
+                            .ok()
+                            .and_then(|v| {
+                                v["error"]["message"]
+                                    .as_str()
+                                    .or_else(|| v["error_description"].as_str())
+                                    .or_else(|| v["error"].as_str())
+                                    .map(str::to_owned)
+                            })
+                    })
+                    .map(|s| s.chars().take(160).collect::<String>());
+                return Err(SyncError::Transport(match snippet {
+                    Some(msg) if !msg.is_empty() => {
+                        format!("cloud HTTP {}: {msg}", status.as_u16())
+                    }
+                    _ => format!("cloud HTTP {}", status.as_u16()),
+                }));
             }
             Err(_) if attempt < 2 => {
                 tokio::time::sleep(Duration::from_millis(200 << attempt)).await

@@ -10,7 +10,6 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import uniffi.aerotab_mobile_ffi.DriveTokenCallback
-import uniffi.aerotab_mobile_ffi.FfiException
 
 sealed interface DriveAuthOutcome {
     data class TokenReady(val accessToken: String) : DriveAuthOutcome
@@ -68,9 +67,6 @@ class DriveAuth(
     fun clearToken() = secrets.putString(SecretPrefs.KEY_DRIVE_TOKEN, null)
 
     fun asRustCallback(): DriveTokenCallback = object : DriveTokenCallback {
-        override fun getAccessToken(): String {
-            return currentToken()
-                ?: throw FfiException.Sync("Google Drive access token unavailable; re-authorize in Sync settings")
-        }
+        override fun getAccessToken(): String? = currentToken()?.trim()?.ifEmpty { null }
     }
 }

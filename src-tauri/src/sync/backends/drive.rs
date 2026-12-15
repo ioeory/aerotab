@@ -25,7 +25,7 @@ impl DriveTokenProvider for DesktopDriveTokenProvider {
     }
 
     async fn invalidate(&self, _token: &str) {
-        if let Ok(refreshed) = drive::refresh(&self.client_id).await {
+        if let Ok(refreshed) = drive::refresh_force(&self.client_id).await {
             *self.token.lock().await = refreshed;
         }
     }
@@ -35,6 +35,7 @@ pub async fn open_drive_backend(
     client_id: String,
     prefix: String,
 ) -> Result<DriveBackend, SyncError> {
+    let client_id = client_id.trim().to_owned();
     let token = drive::refresh(&client_id).await?;
     let provider = Arc::new(DesktopDriveTokenProvider {
         client_id,

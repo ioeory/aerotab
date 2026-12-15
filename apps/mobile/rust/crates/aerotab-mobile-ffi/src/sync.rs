@@ -36,7 +36,10 @@ const META_SYNC_TARGET_DESC: &str = "sync.target_desc";
 
 #[uniffi::export(callback_interface)]
 pub trait DriveTokenCallback: Send + Sync + 'static {
-    fn get_access_token(&self) -> Result<String, crate::FfiError>;
+    /// Returns the current OAuth access token, or `None` if unavailable/unauthenticated.
+    /// Avoids returning a `#[uniffi(flat_error)]` Result across foreign callbacks, which
+    /// causes UniFFI to panic with `"Can't lift flat errors"`.
+    fn get_access_token(&self) -> Option<String>;
 }
 
 struct BridgeDriveTokenProvider(Arc<dyn DriveTokenCallback>);
@@ -45,10 +48,17 @@ struct BridgeDriveTokenProvider(Arc<dyn DriveTokenCallback>);
 impl DriveTokenProvider for BridgeDriveTokenProvider {
     async fn access_token(&self) -> Result<String, aerotab_shared::sync::SyncError> {
         let cb = self.0.clone();
-        tokio::task::spawn_blocking(move || cb.get_access_token())
+        let token = tokio::task::spawn_blocking(move || cb.get_access_token())
             .await
-            .map_err(|e| aerotab_shared::sync::SyncError::Transport(e.to_string()))?
-            .map_err(|e| aerotab_shared::sync::SyncError::Transport(e.to_string()))
+            .map_err(|e| aerotab_shared::sync::SyncError::Transport(e.to_string()))?;
+        token
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| {
+                aerotab_shared::sync::SyncError::Transport(
+                    "Google Drive access token unavailable; authorize Google Drive or enter an OAuth access token first".into(),
+                )
+            })
     }
 }
 

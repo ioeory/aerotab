@@ -169,6 +169,7 @@ impl DriveBackend {
         })
     }
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, SyncError> {
+        let retry_builder = request.try_clone();
         let token = self.token_provider.access_token().await?;
         let built = request
             .bearer_auth(&token)
@@ -177,6 +178,16 @@ impl DriveBackend {
         let res = cloud::send(&self.client, built).await;
         if matches!(res, Err(SyncError::Auth)) {
             self.token_provider.invalidate(&token).await;
+            if let Some(next_builder) = retry_builder {
+                let next_token = self.token_provider.access_token().await?;
+                if next_token != token {
+                    let retry_built = next_builder
+                        .bearer_auth(&next_token)
+                        .build()
+                        .map_err(cloud::transport)?;
+                    return cloud::send(&self.client, retry_built).await;
+                }
+            }
         }
         res
     }

@@ -203,8 +203,20 @@ fn save(token: &Token) -> Result<(), SyncError> {
     .map_err(|_| SyncError::Transport("Drive token keyring write failed".into()))
 }
 pub async fn refresh(client_id: &str) -> Result<Token, SyncError> {
+    refresh_inner(client_id, false).await
+}
+
+pub async fn refresh_force(client_id: &str) -> Result<Token, SyncError> {
+    refresh_inner(client_id, true).await
+}
+
+async fn refresh_inner(client_id: &str, force: bool) -> Result<Token, SyncError> {
+    let client_id = client_id.trim();
     let raw = secret::get_secret(ACCOUNT).map_err(|_| SyncError::Auth)?;
-    let token: Token = serde_json::from_str(&raw).map_err(cloud::transport)?;
+    let mut token: Token = serde_json::from_str(&raw).map_err(cloud::transport)?;
+    if force {
+        token.expires_at = 0;
+    }
     let token = refresh_token(token, client_id, "https://oauth2.googleapis.com/token").await?;
     save(&token)?;
     Ok(token)
@@ -214,7 +226,8 @@ pub async fn refresh_token(
     client_id: &str,
     endpoint: &str,
 ) -> Result<Token, SyncError> {
-    if token.client_id != client_id {
+    let client_id = client_id.trim();
+    if token.client_id.trim() != client_id {
         return Err(SyncError::Auth);
     }
     if token.expires_at > chrono::Utc::now().timestamp() + 60 {
@@ -239,16 +252,24 @@ pub async fn refresh_token(
     if let Some(ref sec) = secret {
         form.push(("client_secret", sec.as_str()));
     }
-    let response = cloud::send(
-        &client,
-        client
-            .post(endpoint)
-            .form(&form)
-            .build()
-            .map_err(cloud::transport)?,
-    )
-    .await?;
+    let response = client
+        .post(endpoint)
+        .form(&form)
+        .send()
+        .await
+        .map_err(|e| SyncError::Transport(format!("Drive token refresh failed: {e}")))?;
+    let status = response.status();
     let value: serde_json::Value = response.json().await.map_err(cloud::transport)?;
+    if !status.is_success() {
+        let err = value["error"].as_str().unwrap_or("oauth_error");
+        let desc = value["error_description"]
+            .as_str()
+            .unwrap_or("Google OAuth token refresh rejected");
+        return Err(SyncError::Transport(format!(
+            "Google OAuth refresh HTTP {} ({err}): {desc}",
+            status.as_u16()
+        )));
+    }
     token.access_token = value["access_token"]
         .as_str()
         .ok_or(SyncError::Auth)?
@@ -279,7 +300,8 @@ impl Pending {
         client_id: String,
         client_secret: Option<String>,
     ) -> Result<Self, SyncError> {
-        if client_id.trim().is_empty() {
+        let client_id = client_id.trim().to_owned();
+        if client_id.is_empty() {
             return Err(SyncError::Transport(
                 "Google Desktop OAuth client ID required".into(),
             ));
