@@ -70,6 +70,7 @@ import uniffi.aerotab_mobile_ffi.VaultEntryMetaRecord
 fun HostListScreen(
     graph: AppGraph,
     onOpenTerminal: (ProfileSummary) -> Unit,
+    onOpenRemote: (ProfileSummary) -> Unit,
     onOpenSftp: (ProfileSummary) -> Unit,
     onEditHost: (String?) -> Unit,
     onOpenSync: () -> Unit,
@@ -182,7 +183,13 @@ fun HostListScreen(
                                 val p = profileById[item.id] ?: return@items
                                 HostCard(
                                     profile = p,
-                                    onConnect = { onOpenTerminal(p) },
+                                    onConnect = {
+                                        if (p.kind == "rdp" || p.kind == "vnc") {
+                                            onOpenRemote(p)
+                                        } else {
+                                            onOpenTerminal(p)
+                                        }
+                                    },
                                     onSftp = { onOpenSftp(p) },
                                     onEdit = { onEditHost(p.id) },
                                     onBindLocalKey = { hash ->
@@ -269,7 +276,7 @@ private fun HostCard(
     onBindLocalKey: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
-    val canConnect = profile.kind == "ssh" &&
+    val canConnect = (profile.kind == "ssh" || profile.kind == "rdp" || profile.kind == "vnc") &&
         profile.compatibility !is ProfileCompatibility.UnsupportedProxy
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -346,10 +353,8 @@ private fun HostCard(
                 horizontalArrangement = Arrangement.End,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             ) {
-                if (profile.kind == "ssh") {
-                    IconButton(onClick = onEdit) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit")
-                    }
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Default.Edit, contentDescription = "Edit")
                 }
                 IconButton(onClick = onDelete) {
                     Icon(Icons.Default.Delete, contentDescription = "Delete")

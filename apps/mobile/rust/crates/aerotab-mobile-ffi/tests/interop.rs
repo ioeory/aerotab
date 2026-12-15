@@ -203,10 +203,7 @@ fn sync_desktop_mobile_v2_and_v3_bidirectional_and_prune() {
             .iter()
             .find(|p| p.id == rdp_id.to_string())
             .unwrap();
-        assert!(matches!(
-            rdp_p.compatibility,
-            ProfileCompatibility::ExternalRemoteDesktop
-        ));
+        assert!(matches!(rdp_p.compatibility, ProfileCompatibility::Ready));
 
         let vault_metas = core.list_vault_entries().unwrap();
         assert_eq!(vault_metas.len(), 1);

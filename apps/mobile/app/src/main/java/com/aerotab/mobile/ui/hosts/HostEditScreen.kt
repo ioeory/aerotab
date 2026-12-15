@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -43,6 +44,7 @@ import com.aerotab.mobile.data.AppGraph
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.aerotab_mobile_ffi.RemoteDesktopProfileDraft
 import uniffi.aerotab_mobile_ffi.SshProfileDraft
 import uniffi.aerotab_mobile_ffi.VaultEntryMetaRecord
 
@@ -54,6 +56,7 @@ fun HostEditScreen(
     onDone: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    var kind by remember { mutableStateOf("ssh") }
     var name by remember { mutableStateOf("") }
     var group by remember { mutableStateOf("") }
     var tagsRaw by remember { mutableStateOf("") }
@@ -64,6 +67,7 @@ fun HostEditScreen(
     var user by remember { mutableStateOf("root") }
     var authKind by remember { mutableStateOf("password") }
     var passwordSecret by remember { mutableStateOf("") }
+    var ignoreCert by remember { mutableStateOf(false) }
     var selectedVaultId by remember { mutableStateOf<String?>(null) }
     var passphraseVaultId by remember { mutableStateOf<String?>(null) }
     var vaultEntries by remember { mutableStateOf<List<VaultEntryMetaRecord>>(emptyList()) }
@@ -76,6 +80,7 @@ fun HostEditScreen(
             if (profileId != null) {
                 val existing = graph.core.listProfiles().firstOrNull { it.id == profileId }
                 if (existing != null) {
+                    kind = existing.kind
                     name = existing.name
                     group = existing.group.orEmpty()
                     tagsRaw = existing.tags.joinToString(", ")
@@ -83,8 +88,8 @@ fun HostEditScreen(
                     favorite = existing.favorite
                     host = existing.host
                     portText = existing.port.toInt().toString()
-                    user = existing.user ?: "root"
-                    authKind = existing.authKind
+                    user = existing.user ?: if (existing.kind == "ssh") "root" else ""
+                    authKind = if (existing.authKind == "prompt") "password" else existing.authKind
                     selectedVaultId = existing.vaultEntryId
                     passphraseVaultId = existing.passphraseEntryId
                 }
@@ -95,7 +100,7 @@ fun HostEditScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (profileId == null) "New SSH Host" else "Edit SSH Host") },
+                title = { Text(if (profileId == null) "New Host" else "Edit Host") },
                 navigationIcon = {
                     IconButton(onClick = onDone) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -109,9 +114,36 @@ fun HostEditScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
         ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = kind == "ssh",
+                    onClick = {
+                        kind = "ssh"
+                        if (portText == "3389" || portText == "5900") portText = "22"
+                    },
+                    label = { Text("SSH") },
+                )
+                FilterChip(
+                    selected = kind == "rdp",
+                    onClick = {
+                        kind = "rdp"
+                        if (portText == "22" || portText == "5900") portText = "3389"
+                    },
+                    label = { Text("RDP") },
+                )
+                FilterChip(
+                    selected = kind == "vnc",
+                    onClick = {
+                        kind = "vnc"
+                        if (portText == "22" || portText == "3389") portText = "5900"
+                    },
+                    label = { Text("VNC") },
+                )
+            }
             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = group, onValueChange = { group = it }, label = { Text("Group (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("Host / IP") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -136,6 +168,12 @@ fun HostEditScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = favorite, onCheckedChange = { favorite = it })
                 Text("Pin as favorite")
+            }
+            if (kind == "rdp" || kind == "vnc") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = ignoreCert, onCheckedChange = { ignoreCert = it })
+                    Text("Skip TLS certificate verification")
+                }
             }
 
             Text("Authentication", style = MaterialTheme.typography.titleSmall)
@@ -204,8 +242,8 @@ fun HostEditScreen(
             Button(
                 onClick = {
                     val port = portText.toIntOrNull()?.takeIf { it in 1..65535 }
-                    if (name.isBlank() || host.isBlank() || user.isBlank() || port == null) {
-                        error = "Name, host, user, and valid port (1-65535) are required."
+                    if (name.isBlank() || host.isBlank() || (kind == "ssh" && user.isBlank()) || port == null) {
+                        error = "Name, host, and valid port (1-65535) are required."
                         return@Button
                     }
                     if (authKind == "vault_ref" && selectedVaultId == null) {
@@ -215,23 +253,43 @@ fun HostEditScreen(
                     scope.launch {
                         val res = withContext(Dispatchers.IO) {
                             runCatching {
-                                graph.core.upsertSshProfile(
-                                    SshProfileDraft(
-                                        id = profileId,
-                                        name = name.trim(),
-                                        group = group.trim().ifEmpty { null },
-                                        tags = tagsRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() },
-                                        note = note.trim().ifEmpty { null },
-                                        favorite = favorite,
-                                        host = host.trim(),
-                                        port = port.toUShort(),
-                                        user = user.trim(),
-                                        authKind = authKind,
-                                        passwordSecret = if (authKind == "password") passwordSecret else null,
-                                        vaultEntryId = if (authKind == "vault_ref") selectedVaultId else null,
-                                        passphraseEntryId = passphraseVaultId,
-                                    ),
-                                )
+                                if (kind == "rdp" || kind == "vnc") {
+                                    graph.core.upsertRemoteProfile(
+                                        RemoteDesktopProfileDraft(
+                                            id = profileId,
+                                            name = name.trim(),
+                                            group = group.trim().ifEmpty { null },
+                                            tags = tagsRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                                            note = note.trim().ifEmpty { null },
+                                            favorite = favorite,
+                                            kind = kind,
+                                            host = host.trim(),
+                                            port = port.toUShort(),
+                                            user = user.trim().ifEmpty { null },
+                                            passwordSecret = if (authKind == "password") passwordSecret.ifEmpty { null } else null,
+                                            vaultEntryId = if (authKind == "vault_ref") selectedVaultId else null,
+                                            ignoreCert = ignoreCert,
+                                        ),
+                                    )
+                                } else {
+                                    graph.core.upsertSshProfile(
+                                        SshProfileDraft(
+                                            id = profileId,
+                                            name = name.trim(),
+                                            group = group.trim().ifEmpty { null },
+                                            tags = tagsRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                                            note = note.trim().ifEmpty { null },
+                                            favorite = favorite,
+                                            host = host.trim(),
+                                            port = port.toUShort(),
+                                            user = user.trim(),
+                                            authKind = authKind,
+                                            passwordSecret = if (authKind == "password") passwordSecret else null,
+                                            vaultEntryId = if (authKind == "vault_ref") selectedVaultId else null,
+                                            passphraseEntryId = passphraseVaultId,
+                                        ),
+                                    )
+                                }
                             }
                         }
                         res.onSuccess { onDone() }.onFailure { error = it.message }

@@ -37,6 +37,7 @@ import com.aerotab.mobile.ui.hosts.HostListScreen
 import com.aerotab.mobile.ui.keychain.ImportKeyScreen
 import com.aerotab.mobile.ui.keychain.KeychainScreen
 import com.aerotab.mobile.ui.keychain.VaultEntryEditScreen
+import com.aerotab.mobile.ui.remote.RemoteDesktopScreen
 import com.aerotab.mobile.ui.settings.DiagnosticsScreen
 import com.aerotab.mobile.ui.settings.SettingsScreen
 import com.aerotab.mobile.ui.sync.ConflictsScreen
@@ -56,6 +57,7 @@ sealed interface Route {
     data object Sync : Route
     data object Conflicts : Route
     data class Files(val profileId: String) : Route
+    data class RemoteDesktop(val profileId: String) : Route
     data class RemoteTextEdit(val remotePath: String) : Route
     data object Forwards : Route
     data class ForwardEdit(val ruleId: String?) : Route
@@ -144,6 +146,7 @@ fun AeroTabNavHost(
                         graph.sessions.openSession(profile)
                         push(Route.Terminal)
                     },
+                    onOpenRemote = { profile -> push(Route.RemoteDesktop(profile.id)) },
                     onOpenSftp = { profile -> push(Route.Files(profile.id)) },
                     onEditHost = { id -> push(Route.HostEdit(id)) },
                     onOpenSync = { push(Route.Sync) },
@@ -190,6 +193,11 @@ fun AeroTabNavHost(
                     onSetFileSession = { activeFileSession = it },
                     onEditTextFile = { path -> push(Route.RemoteTextEdit(path)) },
                     onBack = { activeFileSession = null; pop() },
+                )
+                is Route.RemoteDesktop -> RemoteDesktopScreen(
+                    graph = graph,
+                    profileId = current.profileId,
+                    onBack = { pop() },
                 )
                 is Route.RemoteTextEdit -> {
                     val fs = activeFileSession

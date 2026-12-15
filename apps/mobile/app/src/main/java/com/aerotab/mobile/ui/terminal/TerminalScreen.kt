@@ -138,12 +138,19 @@ fun TerminalScreen(
             }
         }
 
+        // Bundle a true fixed-width monospace font so Chinese Android ROMs that map
+        // Typeface.MONOSPACE to a proportional system font (e.g. MiSans) render aligned cells.
+        val terminalTypeface = remember(context) {
+            runCatching { Typeface.createFromAsset(context.assets, "fonts/terminal_mono.ttf") }
+                .getOrElse { Typeface.MONOSPACE }
+        }
+
         // Terminal viewport keeps ended scrollback readable; status uses a compact chip, never full-screen overlay.
         Box(modifier = Modifier.weight(1f).fillMaxWidth().background(theme.background)) {
             Terminal(
                 terminalEmulator = activeSession.emulator,
                 modifier = Modifier.fillMaxSize().padding(start = 8.dp, end = 4.dp, top = 4.dp),
-                typeface = Typeface.MONOSPACE,
+                typeface = terminalTypeface,
                 initialFontSize = fontSizeSp.sp,
                 backgroundColor = theme.background,
                 foregroundColor = theme.foreground,

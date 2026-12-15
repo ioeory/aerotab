@@ -29,6 +29,7 @@ use ironrdp_pdu::input::mouse::PointerFlags;
 use ironrdp_pdu::input::{MousePdu, MouseXPdu};
 use ironrdp_pdu::rdp::capability_sets::{MajorPlatformType, RailSupportLevel};
 use ironrdp_pdu::rdp::client_info::{CompressionType, PerformanceFlags, TimezoneInfo};
+#[cfg(feature = "drives")]
 use ironrdp_rdpdr::backend::RdpdrBackendFactory as _;
 use ironrdp_rdpdr::Rdpdr;
 use ironrdp_rdpsnd::client::{NoopRdpsndBackend, Rdpsnd, RdpsndClientHandler};
@@ -266,13 +267,13 @@ impl CliprdrBackend for TextClipboardBackend {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(all(feature = "drives", any(target_os = "macos", target_os = "linux")))]
 #[derive(Debug)]
 struct ReadOnlyGuardBackend {
     inner: Box<dyn ironrdp_rdpdr::backend::RdpdrBackend>,
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(all(feature = "drives", any(target_os = "macos", target_os = "linux")))]
 impl ironrdp_core::AsAny for ReadOnlyGuardBackend {
     fn as_any(&self) -> &dyn core::any::Any {
         self
@@ -282,7 +283,7 @@ impl ironrdp_core::AsAny for ReadOnlyGuardBackend {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(all(feature = "drives", any(target_os = "macos", target_os = "linux")))]
 impl ironrdp_rdpdr::backend::RdpdrBackend for ReadOnlyGuardBackend {
     fn reset(&mut self) -> ironrdp_pdu::PduResult<()> {
         self.inner.reset()
@@ -347,6 +348,15 @@ impl ironrdp_rdpdr::backend::RdpdrBackend for ReadOnlyGuardBackend {
     }
 }
 
+#[cfg(not(feature = "drives"))]
+fn build_rdpdr_channel(
+    _drives: &[DriveShare],
+    _computer_name: &str,
+) -> (Option<Rdpdr>, Option<String>) {
+    (None, None)
+}
+
+#[cfg(feature = "drives")]
 fn build_rdpdr_channel(
     drives: &[DriveShare],
     computer_name: &str,

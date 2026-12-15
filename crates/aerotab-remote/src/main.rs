@@ -1,6 +1,4 @@
-mod protocol;
-mod rdp;
-mod vnc;
+use aerotab_remote::{rdp, vnc};
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -19,7 +17,7 @@ use tokio::sync::{mpsc, Mutex};
 use tracing_subscriber::EnvFilter;
 use zeroize::Zeroize;
 
-use crate::protocol::{
+use aerotab_remote::protocol::{
     decode_client_message, encode_status_json, ClientMessage, HelperBootstrap, StatusPayload,
 };
 

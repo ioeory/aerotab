@@ -10,6 +10,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 aerotab-shared = { path = "../../../../../crates/aerotab-shared", default-features = false }
+aerotab-remote = { path = "../../../../../crates/aerotab-remote", default-features = false }
+lz4_flex = "0.14"
 uniffi = { version = "0.28", features = ["tokio"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }

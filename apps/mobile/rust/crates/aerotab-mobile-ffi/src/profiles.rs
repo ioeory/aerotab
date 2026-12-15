@@ -66,6 +66,24 @@ pub struct SshProfileDraft {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct RemoteDesktopProfileDraft {
+    pub id: Option<String>,
+    pub name: String,
+    pub group: Option<String>,
+    pub tags: Vec<String>,
+    pub note: Option<String>,
+    pub favorite: bool,
+    /// `"rdp"` or `"vnc"`.
+    pub kind: String,
+    pub host: String,
+    pub port: u16,
+    pub user: Option<String>,
+    pub password_secret: Option<String>,
+    pub vault_entry_id: Option<String>,
+    pub ignore_cert: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct HostGroupNode {
     pub group_name: Option<String>,
     pub profile_ids: Vec<String>,
@@ -402,13 +420,19 @@ pub fn to_summary(
             kind: "rdp".into(),
             host: rdp.host.clone(),
             port: rdp.port,
-            user: None,
-            auth_kind: "external".into(),
-            vault_entry_id: None,
+            user: (!rdp.username.is_empty()).then(|| rdp.username.clone()),
+            auth_kind: if rdp.vault_entry_id.is_some() {
+                "vault_ref".into()
+            } else if rdp.password.as_deref().is_some_and(|p| !p.is_empty()) {
+                "password".into()
+            } else {
+                "prompt".into()
+            },
+            vault_entry_id: rdp.vault_entry_id.clone(),
             passphrase_entry_id: None,
             key_path: None,
             has_jump_chain: rdp.ssh_profile_id.is_some(),
-            compatibility: ProfileCompatibility::ExternalRemoteDesktop,
+            compatibility: ProfileCompatibility::Ready,
             updated_at_ms,
         },
         ProfileKind::Vnc { spec } => ProfileSummary {
@@ -421,16 +445,164 @@ pub fn to_summary(
             kind: "vnc".into(),
             host: spec.host.clone(),
             port: spec.port,
-            user: None,
-            auth_kind: "external".into(),
-            vault_entry_id: None,
+            user: (!spec.username.is_empty()).then(|| spec.username.clone()),
+            auth_kind: if spec.vault_entry_id.is_some() {
+                "vault_ref".into()
+            } else if spec.password.as_deref().is_some_and(|p| !p.is_empty()) {
+                "password".into()
+            } else {
+                "prompt".into()
+            },
+            vault_entry_id: spec.vault_entry_id.clone(),
             passphrase_entry_id: None,
             key_path: None,
             has_jump_chain: spec.ssh_profile_id.is_some(),
-            compatibility: ProfileCompatibility::ExternalRemoteDesktop,
+            compatibility: ProfileCompatibility::Ready,
             updated_at_ms,
         },
     }
+}
+
+/// Upsert an RDP/VNC profile from mobile UI while preserving any existing desktop-only fields.
+pub fn upsert_remote_profile_lossless(
+    db: &Arc<MobileDb>,
+    draft: RemoteDesktopProfileDraft,
+) -> Result<ProfileSummary, StorageError> {
+    let kind_norm = draft.kind.trim().to_ascii_lowercase();
+    if kind_norm != "rdp" && kind_norm != "vnc" {
+        return Err(StorageError::Corrupt(format!(
+            "unsupported remote desktop kind: {}",
+            draft.kind
+        )));
+    }
+    let uuid = match draft.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            Uuid::parse_str(raw).map_err(|e| StorageError::Corrupt(format!("invalid uuid: {e}")))?
+        }
+        None => Uuid::new_v4(),
+    };
+    let id_str = uuid.to_string();
+    let existing_raw = get_raw_profile(db, &id_str)?;
+
+    let mut root_obj: Map<String, Value> = match existing_raw.as_deref() {
+        Some(raw) => serde_json::from_str::<Value>(raw)
+            .ok()
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default(),
+        None => Map::new(),
+    };
+
+    if !root_obj.contains_key("schemaVersion") {
+        root_obj.insert("schemaVersion".into(), Value::from(1));
+    }
+    root_obj.insert("id".into(), Value::String(id_str.clone()));
+    root_obj.insert("name".into(), Value::String(draft.name.trim().to_string()));
+    match draft
+        .group
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(g) => {
+            root_obj.insert("group".into(), Value::String(g.to_string()));
+        }
+        None => {
+            root_obj.remove("group");
+        }
+    }
+    root_obj.insert(
+        "tags".into(),
+        Value::Array(
+            draft
+                .tags
+                .into_iter()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .map(Value::String)
+                .collect(),
+        ),
+    );
+    match draft
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(n) => {
+            root_obj.insert("note".into(), Value::String(n.to_string()));
+        }
+        None => {
+            root_obj.remove("note");
+        }
+    }
+    root_obj.insert("favorite".into(), Value::Bool(draft.favorite));
+    root_obj.insert("kind".into(), Value::String(kind_norm.clone()));
+    root_obj.remove("ssh");
+
+    let spec_key = if kind_norm == "rdp" { "rdp" } else { "spec" };
+    let other_key = if kind_norm == "rdp" { "spec" } else { "rdp" };
+    root_obj.remove(other_key);
+
+    let mut spec_obj: Map<String, Value> = root_obj
+        .get(spec_key)
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    spec_obj.insert("host".into(), Value::String(draft.host.trim().to_string()));
+    let default_port = if kind_norm == "rdp" { 3389 } else { 5900 };
+    spec_obj.insert(
+        "port".into(),
+        Value::from(if draft.port == 0 {
+            default_port
+        } else {
+            draft.port
+        }),
+    );
+    match draft
+        .user
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(u) => {
+            spec_obj.insert("username".into(), Value::String(u.to_string()));
+        }
+        None => {
+            spec_obj.remove("username");
+        }
+    }
+    match draft
+        .vault_entry_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(vid) => {
+            spec_obj.insert("vault_entry_id".into(), Value::String(vid.to_string()));
+        }
+        None => {
+            spec_obj.remove("vault_entry_id");
+        }
+    }
+    match draft.password_secret {
+        Some(pw) if !pw.is_empty() => {
+            spec_obj.insert("password".into(), Value::String(pw));
+        }
+        Some(_) => {
+            spec_obj.remove("password");
+        }
+        None => {}
+    }
+    spec_obj.insert("ignore_cert".into(), Value::Bool(draft.ignore_cert));
+    root_obj.insert(spec_key.into(), Value::Object(spec_obj));
+
+    let raw_json = serde_json::to_string(&Value::Object(root_obj))
+        .map_err(|e| StorageError::Corrupt(e.to_string()))?;
+    let parsed: Profile = serde_json::from_str(&raw_json)
+        .map_err(|e| StorageError::Corrupt(format!("invalid remote profile: {e}")))?;
+    let now = Utc::now().timestamp_millis();
+    upsert_raw_profile(db, &id_str, &raw_json, now, true)?;
+    let overrides = db.load_key_overrides()?;
+    Ok(to_summary(&parsed, now, &overrides))
 }
 
 fn inspect_ssh_compat(

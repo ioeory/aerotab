@@ -7,6 +7,7 @@ uniffi::setup_scaffolding!();
 pub mod diagnostics;
 pub mod forward;
 pub mod profiles;
+pub mod remote_desktop;
 pub mod sftp;
 pub mod snippets;
 pub mod ssh;
@@ -27,7 +28,8 @@ use aerotab_shared::vault::{EntryKind, VaultEntry, VaultLookup};
 
 use diagnostics::DiagnosticEntry;
 use forward::{ActiveTunnelInfo, ForwardingRuleRecord};
-use profiles::{HostGroupNode, ProfileSummary, SshProfileDraft};
+use profiles::{HostGroupNode, ProfileSummary, RemoteDesktopProfileDraft, SshProfileDraft};
+use remote_desktop::{MobileRemoteSession, RemoteDesktopCallback};
 use sftp::MobileSftpSession;
 use snippets::SnippetRecord;
 use ssh::{
@@ -300,6 +302,41 @@ impl MobileCore {
 
     pub fn upsert_ssh_profile(&self, draft: SshProfileDraft) -> Result<ProfileSummary, FfiError> {
         Ok(profiles::upsert_ssh_profile_lossless(&self.db, draft)?)
+    }
+
+    pub fn upsert_remote_profile(
+        &self,
+        draft: RemoteDesktopProfileDraft,
+    ) -> Result<ProfileSummary, FfiError> {
+        Ok(profiles::upsert_remote_profile_lossless(&self.db, draft)?)
+    }
+
+    pub fn open_remote_desktop(
+        &self,
+        profile_id: String,
+        password_override: Option<String>,
+        override_ignore_cert: Option<bool>,
+        width: u16,
+        height: u16,
+        callback: Box<dyn RemoteDesktopCallback>,
+        host_key_cb: Option<Box<dyn HostKeyCallback>>,
+    ) -> Result<Arc<MobileRemoteSession>, FfiError> {
+        let verifier: Option<Arc<dyn aerotab_shared::ssh::HostKeyVerifier>> = Some(Arc::new(
+            ssh::DbHostKeyVerifier::new(self.db.clone(), host_key_cb.map(Arc::from)),
+        ));
+        self.runtime.block_on(remote_desktop::open_remote_desktop(
+            self.db.clone(),
+            self.vault.clone(),
+            self.tunnels.clone(),
+            self.runtime.handle().clone(),
+            profile_id,
+            password_override,
+            override_ignore_cert,
+            width,
+            height,
+            Arc::from(callback),
+            verifier,
+        ))
     }
 
     pub fn delete_profile(&self, id: String) -> Result<(), FfiError> {

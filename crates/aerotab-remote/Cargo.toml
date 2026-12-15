@@ -8,10 +8,13 @@ rust-version = "1.94"
 [[bin]]
 name = "aerotab-remote-helper"
 path = "src/main.rs"
+required-features = ["helper-bin"]
 
 [features]
-default = ["audio"]
+default = ["audio", "drives", "helper-bin"]
 audio = ["dep:ironrdp-rdpsnd-native"]
+drives = ["dep:ironrdp-rdpdr-native"]
+helper-bin = ["dep:axum", "dep:subtle", "dep:tracing-subscriber"]
 
 [dependencies]
 tokio = { workspace = true }
@@ -21,11 +24,11 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
+tracing-subscriber = { workspace = true, optional = true }
 zeroize = { workspace = true }
 
-axum = { version = "0.8", features = ["ws"] }
-subtle = "2"
+axum = { version = "0.8", features = ["ws"], optional = true }
+subtle = { version = "2", optional = true }
 lz4_flex = "0.14"
 
 # Pure-Rust RDP stack (IronRDP)
@@ -43,7 +46,7 @@ ironrdp-displaycontrol = "0.11"
 ironrdp-rdpsnd = "0.11"
 ironrdp-rdpsnd-native = { version = "0.9", default-features = false, optional = true }
 ironrdp-rdpdr = "0.9"
-ironrdp-rdpdr-native = "0.9"
+ironrdp-rdpdr-native = { version = "0.9", optional = true }
 ironrdp-graphics = "0.11"
 ironrdp-input = "0.9"
 

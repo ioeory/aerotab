@@ -83,7 +83,7 @@ jobs:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
           ver=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
-          echo "version=${ver:-0.4.6}" >> "$GITHUB_OUTPUT"
+          echo "version=${ver:-0.4.7}" >> "$GITHUB_OUTPUT"
           if [ -n "${ANDROID_KEYSTORE_B64:-}" ]; then
             printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/aerotab-release.jks"
             echo "signed=true" >> "$GITHUB_OUTPUT"
