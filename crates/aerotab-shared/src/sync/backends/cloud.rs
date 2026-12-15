@@ -117,7 +117,7 @@ pub async fn send(client: &Client, request: Request) -> Result<Response, SyncErr
         match client.execute(retry).await {
             Ok(response) => {
                 let status = response.status();
-                if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+                if status == StatusCode::UNAUTHORIZED {
                     return Err(SyncError::Auth);
                 }
                 if (status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error())

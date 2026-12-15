@@ -12,11 +12,15 @@ use crate::sync::{oauth::drive, SyncError};
 struct DesktopDriveTokenProvider {
     client_id: String,
     token: Mutex<drive::Token>,
+    last_refresh_error: Mutex<Option<String>>,
 }
 
 #[async_trait]
 impl DriveTokenProvider for DesktopDriveTokenProvider {
     async fn access_token(&self) -> Result<String, SyncError> {
+        if let Some(err) = self.last_refresh_error.lock().await.take() {
+            return Err(SyncError::Transport(err));
+        }
         let mut token = self.token.lock().await;
         if token.expires_at <= chrono::Utc::now().timestamp() + 60 {
             *token = drive::refresh(&self.client_id).await?;
@@ -25,8 +29,14 @@ impl DriveTokenProvider for DesktopDriveTokenProvider {
     }
 
     async fn invalidate(&self, _token: &str) {
-        if let Ok(refreshed) = drive::refresh_force(&self.client_id).await {
-            *self.token.lock().await = refreshed;
+        match drive::refresh_force(&self.client_id).await {
+            Ok(refreshed) => {
+                *self.last_refresh_error.lock().await = None;
+                *self.token.lock().await = refreshed;
+            }
+            Err(e) => {
+                *self.last_refresh_error.lock().await = Some(e.to_string());
+            }
         }
     }
 }
@@ -40,6 +50,7 @@ pub async fn open_drive_backend(
     let provider = Arc::new(DesktopDriveTokenProvider {
         client_id,
         token: Mutex::new(token),
+        last_refresh_error: Mutex::new(None),
     });
     DriveBackend::with_token_provider(prefix, provider, None, None)
 }

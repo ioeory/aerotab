@@ -212,7 +212,11 @@ pub async fn refresh_force(client_id: &str) -> Result<Token, SyncError> {
 
 async fn refresh_inner(client_id: &str, force: bool) -> Result<Token, SyncError> {
     let client_id = client_id.trim();
-    let raw = secret::get_secret(ACCOUNT).map_err(|_| SyncError::Auth)?;
+    let raw = secret::get_secret(ACCOUNT).map_err(|_| {
+        SyncError::Transport(
+            "Drive OAuth token missing in OS keyring; please re-authorize Google Drive".into(),
+        )
+    })?;
     let mut token: Token = serde_json::from_str(&raw).map_err(cloud::transport)?;
     if force {
         token.expires_at = 0;
@@ -228,7 +232,9 @@ pub async fn refresh_token(
 ) -> Result<Token, SyncError> {
     let client_id = client_id.trim();
     if token.client_id.trim() != client_id {
-        return Err(SyncError::Auth);
+        return Err(SyncError::Transport(
+            "Drive OAuth client ID changed; please re-authorize Google Drive".into(),
+        ));
     }
     if token.expires_at > chrono::Utc::now().timestamp() + 60 {
         return Ok(token);
@@ -439,15 +445,28 @@ impl Pending {
                 status.as_u16()
             )));
         }
+        let existing_refresh = secret::get_secret(ACCOUNT)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Token>(&raw).ok())
+            .filter(|prev| prev.client_id.trim() == self.client_id.trim())
+            .map(|prev| prev.refresh_token)
+            .filter(|r| !r.is_empty());
+        let refresh_token = value["refresh_token"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or(existing_refresh)
+            .ok_or_else(|| {
+                SyncError::Transport(
+                    "Google OAuth did not return a refresh_token; revoke prior consent in Google Account and re-authorize".into(),
+                )
+            })?;
         let token = Token {
             access_token: value["access_token"]
                 .as_str()
                 .ok_or(SyncError::Auth)?
                 .into(),
-            refresh_token: value["refresh_token"]
-                .as_str()
-                .ok_or(SyncError::Auth)?
-                .into(),
+            refresh_token,
             expires_at: chrono::Utc::now().timestamp()
                 + value["expires_in"].as_i64().unwrap_or(3600),
             client_id: self.client_id,
