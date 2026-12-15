@@ -74,9 +74,35 @@ jobs:
         with:
           workspaces: apps/mobile/rust
       - uses: gradle/actions/setup-gradle@v6
-      - name: Unit tests & Debug APK
+      - name: Prepare signing keystore & version
+        id: sign
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          ver=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
+          echo "version=${ver:-0.4.6}" >> "$GITHUB_OUTPUT"
+          if [ -n "${ANDROID_KEYSTORE_B64:-}" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/aerotab-release.jks"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Unit tests & Signed Release APK
+        if: steps.sign.outputs.signed == 'true'
         working-directory: apps/mobile
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug -Paerotab.rustProfile=release
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/aerotab-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease -Paerotab.rustProfile=release -Paerotab.version=${{ steps.sign.outputs.version }}
+      - name: Unit tests & Debug APK (unsigned fallback)
+        if: steps.sign.outputs.signed != 'true'
+        working-directory: apps/mobile
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug -Paerotab.rustProfile=release -Paerotab.version=${{ steps.sign.outputs.version }}
+      - name: Cleanup keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/aerotab-release.jks"
       - name: Verify 16 KB ELF LOAD alignment
         run: |
           for abi in arm64-v8a x86_64; do
@@ -85,7 +111,15 @@ jobs:
             readelf -lW "$so"
             readelf -lW "$so" | awk '/LOAD/ { align = $NF; if (strtonum(align) < 16384) { print "BAD ALIGN:", align; exit 1 } }'
           done
+      - name: Upload Signed Release APK
+        if: steps.sign.outputs.signed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: AeroTab-android-release-apk
+          path: apps/mobile/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
       - name: Upload Debug APK
+        if: steps.sign.outputs.signed != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: AeroTab-android-debug-apk

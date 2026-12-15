@@ -43,6 +43,7 @@ Thumbs.db
 *.pem
 *.p12
 *.keystore
+*.jks
 
 # Logs
 *.log
