@@ -74,7 +74,10 @@ fun SyncScreen(
 
     // Drive
     var drivePrefix by remember { mutableStateOf("aerotab") }
+    var driveClientId by remember { mutableStateOf(graph.driveAuth.savedClientId().orEmpty()) }
+    var driveClientSecret by remember { mutableStateOf(graph.driveAuth.savedClientSecret().orEmpty()) }
     var driveTokenInput by remember { mutableStateOf(graph.driveAuth.currentToken().orEmpty()) }
+    var driveAuthorizing by remember { mutableStateOf(false) }
 
     var syncPassword by remember { mutableStateOf(graph.secretPrefs.getString(SecretPrefs.KEY_SYNC_MASTER).orEmpty()) }
     var conflictCount by remember { mutableIntStateOf(0) }
@@ -246,26 +249,52 @@ fun SyncScreen(
                 }
                 "drive" -> {
                     OutlinedTextField(value = drivePrefix, onValueChange = { drivePrefix = it }, label = { Text("AppData Prefix") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = driveClientId, onValueChange = { driveClientId = it }, label = { Text("OAuth Client ID (same as Desktop)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = driveClientSecret,
+                        onValueChange = { driveClientSecret = it },
+                        label = { Text("OAuth Client Secret") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     OutlinedButton(
+                        enabled = !driveAuthorizing,
                         onClick = {
                             scope.launch {
-                                graph.driveAuth.requestAuthorization()
-                                    .onSuccess { out ->
-                                        when (out) {
-                                            is DriveAuthOutcome.TokenReady -> {
-                                                driveTokenInput = out.accessToken
-                                                statusText = "Google Drive connected"
+                                errorText = null
+                                driveAuthorizing = true
+                                try {
+                                    if (driveClientId.isNotBlank()) {
+                                        statusText = "Opening browser for Google Drive authorization..."
+                                        graph.driveAuth.authorizeInBrowser(driveClientId, driveClientSecret)
+                                            .onSuccess { tok ->
+                                                driveTokenInput = tok
+                                                statusText = "Google Drive authorized"
                                             }
-                                            is DriveAuthOutcome.NeedsConsent -> {
-                                                consentLauncher.launch(IntentSenderRequest.Builder(out.intent).build())
+                                            .onFailure { errorText = it.message }
+                                    } else {
+                                        graph.driveAuth.requestAuthorization()
+                                            .onSuccess { out ->
+                                                when (out) {
+                                                    is DriveAuthOutcome.TokenReady -> {
+                                                        driveTokenInput = out.accessToken
+                                                        statusText = "Google Drive connected"
+                                                    }
+                                                    is DriveAuthOutcome.NeedsConsent -> {
+                                                        consentLauncher.launch(IntentSenderRequest.Builder(out.intent).build())
+                                                    }
+                                                }
                                             }
-                                        }
+                                            .onFailure { errorText = it.message }
                                     }
-                                    .onFailure { errorText = it.message }
+                                } finally {
+                                    driveAuthorizing = false
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Authorize Google Drive") }
+                    ) { Text(if (driveAuthorizing) "Authorizing in Browser..." else "Authorize Google Drive") }
                     OutlinedTextField(
                         value = driveTokenInput,
                         onValueChange = { driveTokenInput = it },

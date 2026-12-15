@@ -81,5 +81,9 @@ class SecretPrefs(context: Context) {
         const val KEY_S3_SECRET = "sync.s3.secret"
         const val KEY_S3_SESSION = "sync.s3.session"
         const val KEY_DRIVE_TOKEN = "sync.drive.token"
+        const val KEY_DRIVE_CLIENT_ID = "sync.drive.client_id"
+        const val KEY_DRIVE_CLIENT_SECRET = "sync.drive.client_secret"
+        const val KEY_DRIVE_REFRESH_TOKEN = "sync.drive.refresh_token"
+        const val KEY_DRIVE_EXPIRES_AT = "sync.drive.expires_at"
     }
 }
