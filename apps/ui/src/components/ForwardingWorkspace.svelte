@@ -68,6 +68,9 @@
   }
   onMount(() => {
     void perform(refresh);
+    const onForwardingChanged = () => { void perform(refresh); };
+    document.addEventListener('aerotab:forwarding-changed', onForwardingChanged);
+    return () => document.removeEventListener('aerotab:forwarding-changed', onForwardingChanged);
   });
 </script>
 

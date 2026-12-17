@@ -10,6 +10,8 @@ import { applyWindowSettings } from './windowSettings';
 import { hotkeys } from './hotkeys';
 import { i18n } from './i18n.svelte';
 import { profileVisualsStore } from './profileVisualsStore.svelte';
+import { sftpSettings } from './sftpSettings.svelte';
+import { settingsCoord } from './settingsStore.svelte';
 
 export async function applyStoredSettingsToUi(rpc: RpcClient): Promise<void> {
   await i18n.load(rpc);
@@ -46,6 +48,18 @@ export async function applyStoredSettingsToUi(rpc: RpcClient): Promise<void> {
     /* ignore */
   }
 
+  try {
+    await sftpSettings.reload(rpc);
+  } catch {
+    /* ignore */
+  }
+
+  settingsCoord.bumpRev();
+
+  if (typeof document !== 'undefined') {
+    document.dispatchEvent(new CustomEvent('aerotab:settings-synced'));
+    document.dispatchEvent(new CustomEvent('aerotab:settings-changed'));
+  }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('aerotab:settings-synced'));
   }

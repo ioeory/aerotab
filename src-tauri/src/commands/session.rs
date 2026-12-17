@@ -201,6 +201,7 @@ pub(super) fn register_sessions(dispatcher: &Dispatcher, state: Arc<AppState>) {
                 let rx = shell
                     .take_output()
                     .ok_or_else(|| internal("no output rx"))?;
+                let host = profile.host.clone();
                 let meta = {
                     let mut sm = st.session_manager.lock().await;
                     sm.open(
@@ -214,6 +215,8 @@ pub(super) fn register_sessions(dispatcher: &Dispatcher, state: Arc<AppState>) {
                     SessionChannel::Ssh(SshSessionEntry {
                         shell: Arc::new(shell),
                         rx: SessionOutput::new(rx),
+                        profile_id: None,
+                        host: Some(host),
                     }),
                 );
                 serde_json::to_value(OpenLocalResult { meta }).map_err(|e| internal(e.to_string()))
@@ -240,10 +243,11 @@ pub(super) fn register_sessions(dispatcher: &Dispatcher, state: Arc<AppState>) {
                 let x11 = load_ssh_x11_options(&st).await;
                 ssh::validate_x11_forward(&x11).map_err(invalid_params)?;
                 let transport = load_ssh_transport_settings(&st).await;
-                let mut shell = match profile.spec {
+                let (mut shell, ssh_host) = match profile.spec {
                     ProfileKind::Ssh { ssh } => {
+                        let ssh_host = ssh.host.clone();
                         let ssh = materialize_ssh_profile(&st, ssh).await?;
-                        ssh::connect_shell_with_known_hosts(
+                        let shell = ssh::connect_shell_with_known_hosts(
                             &ssh,
                             cols as u32,
                             rows as u32,
@@ -252,14 +256,15 @@ pub(super) fn register_sessions(dispatcher: &Dispatcher, state: Arc<AppState>) {
                             transport,
                         )
                         .await
+                        .map_err(|e| internal(e.to_string()))?;
+                        (shell, Some(ssh_host))
                     }
                     ProfileKind::Rdp { .. } | ProfileKind::Vnc { .. } => {
                         return Err(invalid_params(
                             "profile is remote desktop; use remote.openProfile",
                         ));
                     }
-                }
-                .map_err(|e| internal(e.to_string()))?;
+                };
                 let rx = shell
                     .take_output()
                     .ok_or_else(|| internal("no output rx"))?;
@@ -272,6 +277,8 @@ pub(super) fn register_sessions(dispatcher: &Dispatcher, state: Arc<AppState>) {
                     SessionChannel::Ssh(SshSessionEntry {
                         shell: Arc::new(shell),
                         rx: SessionOutput::new(rx),
+                        profile_id: Some(p.profile_id),
+                        host: ssh_host,
                     }),
                 );
                 serde_json::to_value(OpenLocalResult { meta }).map_err(|e| internal(e.to_string()))

@@ -51,6 +51,7 @@
   import { sftpSessionRegistry, type RegisteredSftpSession } from '../lib/sftpSessionRegistry.svelte';
   import type { LocalUploadTransferRequest, RemoteCrossTransferRequest } from '../lib/sftpTransferTypes';
   import {
+    DRIVES_ROOT,
     SFTP_DRAG_LOCAL,
     SFTP_DRAG_REMOTE,
     joinLocalPath,
@@ -1973,7 +1974,8 @@
       }
       return;
     }
-    let baseDir: string | null | undefined = oppositeLocalPath || defaultDownloadDir || null;
+    const modalLocalDir = showLocalPaneEffective && localCwd && localCwd !== DRIVES_ROOT ? localCwd : null;
+    let baseDir: string | null | undefined = oppositeLocalPath || modalLocalDir || defaultDownloadDir || null;
     if (!baseDir && valid.length === 1 && valid[0]!.kind === 'File') {
       await downloadEntry(valid[0]!);
       return;

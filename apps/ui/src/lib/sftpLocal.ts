@@ -50,24 +50,33 @@ export interface RemoteDragPayload {
 
 export function joinLocalPath(base: string, name: string): string {
   if (base === DRIVES_ROOT) return name;
-  const sep = base.includes('\\') ? '\\' : '/';
+  const sep = base.includes('\\') || /^[A-Za-z]:/.test(base) ? '\\' : '/';
   const trimmed = base.replace(/[/\\]+$/, '');
-  if (!trimmed) return name;
+  if (!trimmed) {
+    return base.startsWith('/') ? `/${name}` : name;
+  }
   return `${trimmed}${sep}${name}`;
 }
 
 export function parentLocalPath(p: string): string {
   if (p === DRIVES_ROOT) return DRIVES_ROOT;
-  const sep = p.includes('\\') ? '\\' : '/';
+  const isUnc = p.startsWith('\\\\');
+  const isUnixAbs = !isUnc && p.startsWith('/');
+  const sep = p.includes('\\') || /^[A-Za-z]:/.test(p) ? '\\' : '/';
   const parts = p.split(/[/\\]/).filter(Boolean);
-  if (parts.length === 0) return p;
+  if (parts.length === 0) return isUnixAbs ? '/' : p;
   if (parts.length === 1) {
     const head = parts[0]!;
     if (head.includes(':')) return DRIVES_ROOT;
-    return sep;
+    return isUnixAbs ? '/' : sep;
+  }
+  if (isUnc && parts.length === 2) {
+    return `\\\\${parts[0]}\\${parts[1]}`;
   }
   parts.pop();
   const result = parts.join(sep);
+  if (isUnc) return `\\\\${result}`;
+  if (isUnixAbs) return `/${result}`;
   return parts.length === 1 && parts[0]!.includes(':') ? `${result}${sep}` : result;
 }
 

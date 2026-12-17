@@ -1,6 +1,6 @@
 <script lang="ts">
  import {onMount,onDestroy,tick,untrack} from 'svelte';
- import { Sparkles, Plus, Settings, ArrowUp, ArrowDown, Square, Terminal as TerminalIcon, BookOpen, Server, ChevronDown, ChevronRight, X, SlidersHorizontal, Slash, Pencil, Trash2 } from '@lucide/svelte';
+ import { Sparkles, Plus, Settings, ArrowUp, ArrowDown, Square, Terminal as TerminalIcon, BookOpen, Server, ChevronDown, ChevronRight, X, SlidersHorizontal, Slash, Pencil, Trash2, FileCode2, Globe, ArrowLeftRight } from '@lucide/svelte';
  import AiMarkdown from './ai/AiMarkdown.svelte';
  import HostSelect from './HostSelect.svelte';
  import { profileChoices } from './HostChoiceList.svelte';
@@ -15,9 +15,13 @@
  import {i18n} from '../lib/i18n.svelte';
  import { clampMenuToViewport } from '../lib/contextMenuPosition';
  import { isAiCopyShortcut } from '../lib/hotkeys';
- import {boundedTerminalContext,profileContext,noteContext,contextBytes,pollAi,expandResourceTemplate,type AiTerminalTarget,type AiContext,type AiActivity,type AiMessage,type AiEvent,type McpClientEntry,type McpCatalog} from '../lib/ai';
+ import {boundedTerminalContext,profileContext,noteContext,scriptContext,proxyContext,forwardingContext,contextBytes,pollAi,expandResourceTemplate,type AiTerminalTarget,type AiContext,type AiActivity,type AiMessage,type AiEvent,type McpClientEntry,type McpCatalog} from '../lib/ai';
  import type {SessionMeta,StoredProfile} from '../lib/types';
  import type {NotesSnapshot} from '../lib/notesCore';
+ import {getNotesStore} from '../lib/notes.svelte';
+ import {applyStoredSettingsToUi} from '../lib/applyStoredSettings';
+ import type {SavedScript} from '../lib/scripts';
+ import type {ProxyResource,ForwardingRule} from '../lib/networkResources';
 
  let copyMenu = $state<{x:number; y:number; text:string} | null>(null);
  let copyButton = $state<HTMLButtonElement>();
@@ -144,7 +148,7 @@
  async function changeMode(next:AiPermissionMode){if(permissionChanging)return;permissionChanging=true;try{if(running||sending)await stop();if(sending)return;autoApproved=false;autoConfirm=false;if(next==='auto'){mode='confirm';autoConfirm=true;}else mode=next;}catch{}finally{permissionChanging=false;}}
  function confirmAuto(){if(running||sending||!terminalTarget||!readAuthorized)return;mode='auto';autoApproved=true;autoConfirm=false;}
  async function revokeTerminal(){if(permissionChanging)return;permissionChanging=true;try{if(running||sending)await stop();if(sending)return;readAuthorized=false;autoApproved=false;autoConfirm=false;mode='confirm';}catch{}finally{permissionChanging=false;}}
- let conversation=$state(uuidv4()),messages=$state<AiMessage[]>([]),message=$state(''),context=$state<AiContext[]>([]),events=$state<AiEvent[]>([]),generation=$state(''),running=$state(false),error=$state(''),status=$state(''),sessions=$state<SessionMeta[]>([]),profiles=$state<StoredProfile[]>([]),notes=$state<NotesSnapshot>({notes:[],folders:[],revision:0}),kind=$state<'terminal'|'notes'|'profile'>('terminal'),selected=$state(''),lines=$state(100),clients=$state<McpClientEntry[]>([]),selectedClients=$state<string[]>([]),catalogs=$state<Record<string,McpCatalog>>({}),templateArgs=$state<Record<string,string>>({}),promptArgs=$state('{}'),resolved=$state<string[]>([]),approving=$state<string[]>([]);
+ let conversation=$state(uuidv4()),messages=$state<AiMessage[]>([]),message=$state(''),context=$state<AiContext[]>([]),events=$state<AiEvent[]>([]),generation=$state(''),running=$state(false),error=$state(''),status=$state(''),sessions=$state<SessionMeta[]>([]),profiles=$state<StoredProfile[]>([]),notes=$state<NotesSnapshot>({notes:[],folders:[],revision:0}),scripts=$state<SavedScript[]>([]),proxies=$state<ProxyResource[]>([]),forwardingRules=$state<ForwardingRule[]>([]),kind=$state<'terminal'|'notes'|'profile'>('terminal'),selected=$state(''),lines=$state(100),clients=$state<McpClientEntry[]>([]),selectedClients=$state<string[]>([]),catalogs=$state<Record<string,McpCatalog>>({}),templateArgs=$state<Record<string,string>>({}),promptArgs=$state('{}'),resolved=$state<string[]>([]),approving=$state<string[]>([]);
  let feed=$state<HTMLDivElement>();let followLatest=$state(true);
  function trackScroll(){if(feed)followLatest=shouldFollowAiScroll(feed);}
  async function followFeed(){if(!feed)return;await tick();if(feed&&followLatest)feed.scrollTop=feed.scrollHeight;}
@@ -152,8 +156,11 @@
  type ChatThread = { id:string; title:string; customTitle?:string; updatedAt?:number; messages:AiMessage[]; context:AiContext[]; terminalTarget:AiTerminalTarget|null; extraTargets:AiTerminalTarget[]; readAuthorized:boolean; mode:AiPermissionMode; autoApproved:boolean };
  const THREADS_KEY='aerotab.ai.threads.v1';
  let threads=$state<ChatThread[]>([]),threadMenuOpen=$state(false),editingThreadId=$state<string|null>(null),editingThreadTitle=$state('');
- let contextMenuOpen=$state<'root'|'notes'|'hosts'|'terminal'|'slash'|null>(null),mentionQuery=$state(''),mentionTrigger=$state<'@'|'/'|null>(null);
- let contextPopover=$state<HTMLDivElement>(),plusButton=$state<HTMLButtonElement>(),threadPopover=$state<HTMLDivElement>(),threadButton=$state<HTMLButtonElement>();
+ type ContextMenuTab='root'|'notes'|'hosts'|'terminal'|'scripts'|'proxies'|'forwarding'|'slash';
+ type MentionCategory='notes'|'terminal'|'hosts'|'scripts'|'proxies'|'forwarding';
+ const MENTION_TABS:MentionCategory[]=['notes','terminal','hosts','scripts','proxies','forwarding'];
+ let contextMenuOpen=$state<ContextMenuTab|null>(null),mentionQuery=$state(''),mentionTrigger=$state<'@'|'/'|null>(null),mentionRange=$state<{start:number;end:number}|null>(null),activeMenuIndex=$state(0);
+ let contextPopover=$state<HTMLDivElement>(),menuListEl=$state<HTMLDivElement>(),composerEl=$state<HTMLTextAreaElement>(),plusButton=$state<HTMLButtonElement>(),threadPopover=$state<HTMLDivElement>(),threadButton=$state<HTMLButtonElement>();
  let composerHeight=$state(68);
  function startComposerResize(event:PointerEvent){
    if(event.button!==0)return;
@@ -253,28 +260,80 @@
    if(extraTargets.some(s=>s.id===session.id))extraTargets=extraTargets.filter(s=>s.id!==session.id);
    else extraTargets=[...extraTargets,{id:session.id,title:session.title}];
  }
- function openContextMenu(tab:'root'|'notes'|'hosts'|'terminal'|'slash'='root'){
+ function closeContextMenu(){
+   contextMenuOpen=null;mentionTrigger=null;mentionQuery='';mentionRange=null;activeMenuIndex=0;
+ }
+ function openContextMenu(tab:ContextMenuTab='root'){
    contextMenuOpen=contextMenuOpen===tab&&tab==='root'?null:tab;
-   mentionQuery='';
+   mentionQuery='';activeMenuIndex=0;
    if(contextMenuOpen)void execute(refresh);
  }
- function stripTriggerToken(){
-   if(!mentionTrigger)return;
-   const idx=mentionTrigger==='/'?message.lastIndexOf('/'):message.lastIndexOf('@');
-   if(idx>=0)message=message.slice(0,idx).trimEnd()+(message.slice(0,idx).trimEnd()?' ':'');
-   mentionTrigger=null;mentionQuery='';
+ function switchMentionCategory(delta:number){
+   if(!contextMenuOpen||contextMenuOpen==='root'||contextMenuOpen==='slash')return;
+   const idx=MENTION_TABS.indexOf(contextMenuOpen);
+   if(idx<0)return;
+   contextMenuOpen=MENTION_TABS[(idx+delta+MENTION_TABS.length)%MENTION_TABS.length]!;
+   activeMenuIndex=0;
  }
- function attachNoteItem(note:NotesSnapshot['notes'][number]){
-   if(!context.some(c=>c.kind==='notes'&&c.id===note.id))context=[...context,noteContext(note)];
-   stripTriggerToken();contextMenuOpen=null;
+ async function completeMentionInline(label?:string){
+   if(mentionTrigger==='@'&&label){
+     const token=`@${label}`;
+     if(mentionRange){
+       const before=message.slice(0,mentionRange.start);
+       const after=message.slice(mentionRange.end);
+       const pad=after.startsWith(' ')||after.startsWith('\n')?'':' ';
+       message=`${before}${token}${pad}${after}`;
+       const nextCaret=before.length+token.length+pad.length;
+       closeContextMenu();
+       await tick();
+       if(composerEl){composerEl.focus();composerEl.setSelectionRange(nextCaret,nextCaret);}
+       return token;
+     }
+     const idx=message.lastIndexOf('@');
+     if(idx>=0){
+       message=`${message.slice(0,idx)}${token} `;
+       closeContextMenu();
+       await tick();
+       if(composerEl){composerEl.focus();composerEl.setSelectionRange(message.length,message.length);}
+       return token;
+     }
+   }else if(mentionTrigger==='/'){
+     const idx=message.lastIndexOf('/');
+     if(idx>=0)message=message.slice(0,idx).trimEnd();
+   }
+   closeContextMenu();
+   return undefined;
  }
- function attachHostItem(profile:StoredProfile){
-   if(!context.some(c=>c.kind==='profile'&&c.id===profile.id))context=[...context,profileContext(profile)];
-   stripTriggerToken();contextMenuOpen=null;
+ function pushContextItem(item:AiContext,token?:string){
+   const next:AiContext=token?{...item,mentionToken:token}:item;
+   if(!context.some(c=>c.kind===next.kind&&c.id===next.id))context=[...context,next];
+   else if(token)context=context.map(c=>c.kind===next.kind&&c.id===next.id?{...c,mentionToken:token}:c);
+ }
+ async function attachNoteItem(note:NotesSnapshot['notes'][number]){
+   const token=await completeMentionInline(note.title);
+   pushContextItem(noteContext(note),token);
+ }
+ async function attachHostItem(profile:StoredProfile){
+   const token=await completeMentionInline(profile.name);
+   pushContextItem(profileContext(profile),token);
+ }
+ async function attachScriptItem(script:SavedScript){
+   const token=await completeMentionInline(script.name);
+   pushContextItem(scriptContext(script),token);
+ }
+ async function attachProxyItem(proxy:ProxyResource){
+   const token=await completeMentionInline(proxy.name);
+   pushContextItem(proxyContext(proxy),token);
+ }
+ async function attachForwardingItem(rule:ForwardingRule){
+   const token=await completeMentionInline(rule.name);
+   pushContextItem(forwardingContext(rule),token);
  }
  async function attachTerminalItem(session:SessionMeta){
    const r=await rpc.call<{text:string}>('terminal.exportText',{id:session.id});
-   if(!context.some(c=>c.kind==='terminal'&&c.id===session.id))context=[...context,boundedTerminalContext(session.id,session.title,r.text,lines)];
+   const label=paneLabel(session);
+   const token=await completeMentionInline(label);
+   pushContextItem(boundedTerminalContext(session.id,session.title,r.text,lines),token);
    // Explicit user selection in @ / + menu also binds and authorizes the live terminal(s) for AI tools.
    if(!running&&!sending&&!permissionChanging){
      targetInitialized=true;
@@ -288,20 +347,34 @@
        }
      }
    }
-   stripTriggerToken();contextMenuOpen=null;
  }
  function runSlashCommand(cmd:'clear'|'troubleshoot'|'bind'){
-   stripTriggerToken();contextMenuOpen=null;
+   void completeMentionInline();
    if(cmd==='clear')void newConversation();
    else if(cmd==='troubleshoot')openTroubleshoot();
    else if(cmd==='bind')void execute(selectCurrentPane);
  }
  function onComposerInput(){
-   const match=message.match(/(?:^|\s)@([^\s@]*)$/);
-   if(match){mentionTrigger='@';mentionQuery=match[1]??'';if(!contextMenuOpen||contextMenuOpen==='root'||contextMenuOpen==='slash'){contextMenuOpen='notes';void execute(refresh);}return;}
-   const slash=message.match(/^\/([^\s]*)$/);
-   if(slash){mentionTrigger='/';mentionQuery=slash[1]??'';contextMenuOpen='slash';return;}
-   if(mentionTrigger){mentionTrigger=null;mentionQuery='';contextMenuOpen=null;}
+   const caret=composerEl?.selectionStart??message.length;
+   const prefix=message.slice(0,caret);
+   const match=prefix.match(/(?:^|\s)(@([^\s@]*))$/);
+   if(match){
+     const fullToken=match[1]??'@';
+     mentionTrigger='@';mentionQuery=match[2]??'';
+     mentionRange={start:caret-fullToken.length,end:caret};
+     activeMenuIndex=0;
+     if(!contextMenuOpen||contextMenuOpen==='root'||contextMenuOpen==='slash'){contextMenuOpen='notes';void execute(refresh);}
+     return;
+   }
+   const slash=prefix.match(/^(\/([^\s]*))$/);
+   if(slash){
+     mentionTrigger='/';mentionQuery=slash[2]??'';
+     mentionRange={start:0,end:caret};
+     activeMenuIndex=0;
+     contextMenuOpen='slash';
+     return;
+   }
+   if(mentionTrigger){closeContextMenu();}
  }
  function filteredNotes(){
    const q=mentionQuery.trim().toLowerCase();
@@ -314,6 +387,87 @@
  function filteredTerminals(){
    const q=mentionQuery.trim().toLowerCase();
    return sessions.filter(s=>!q||paneLabel(s).toLowerCase().includes(q)).slice(0,30);
+ }
+ function filteredScripts(){
+   const q=mentionQuery.trim().toLowerCase();
+   return scripts.filter(s=>!q||s.name.toLowerCase().includes(q)||s.description.toLowerCase().includes(q)).slice(0,30);
+ }
+ function filteredProxies(){
+   const q=mentionQuery.trim().toLowerCase();
+   return proxies.filter(p=>!q||p.name.toLowerCase().includes(q)).slice(0,30);
+ }
+ function filteredForwarding(){
+   const q=mentionQuery.trim().toLowerCase();
+   return forwardingRules.filter(r=>!q||r.name.toLowerCase().includes(q)||r.target_host.toLowerCase().includes(q)).slice(0,30);
+ }
+ function activeSlashItems():('clear'|'troubleshoot'|'bind')[]{
+   const q=mentionQuery.trim().toLowerCase();
+   const items:('clear'|'troubleshoot'|'bind')[]=currentPane()?['clear','troubleshoot','bind']:['clear','troubleshoot'];
+   return items.filter(cmd=>!q||cmd.includes(q));
+ }
+ function activeMenuCount():number{
+   if(contextMenuOpen==='notes')return filteredNotes().length;
+   if(contextMenuOpen==='hosts')return filteredHosts().length;
+   if(contextMenuOpen==='terminal')return filteredTerminals().length;
+   if(contextMenuOpen==='scripts')return filteredScripts().length;
+   if(contextMenuOpen==='proxies')return filteredProxies().length;
+   if(contextMenuOpen==='forwarding')return filteredForwarding().length;
+   if(contextMenuOpen==='slash')return activeSlashItems().length;
+   return 0;
+ }
+ function scrollActiveMenuOption(){
+   void tick().then(()=>{
+     const el=menuListEl?.querySelector<HTMLElement>('[data-menu-active="true"]');
+     el?.scrollIntoView({block:'nearest'});
+   });
+ }
+ function selectActiveMenuItem(){
+   const idx=activeMenuIndex;
+   if(contextMenuOpen==='notes'){const item=filteredNotes()[idx];if(item)void attachNoteItem(item);}
+   else if(contextMenuOpen==='hosts'){const choice=filteredHosts()[idx];const p=choice?profiles.find(x=>x.id===choice.id):undefined;if(p)void attachHostItem(p);}
+   else if(contextMenuOpen==='terminal'){const item=filteredTerminals()[idx];if(item)void execute(()=>attachTerminalItem(item));}
+   else if(contextMenuOpen==='scripts'){const item=filteredScripts()[idx];if(item)void attachScriptItem(item);}
+   else if(contextMenuOpen==='proxies'){const item=filteredProxies()[idx];if(item)void attachProxyItem(item);}
+   else if(contextMenuOpen==='forwarding'){const item=filteredForwarding()[idx];if(item)void attachForwardingItem(item);}
+   else if(contextMenuOpen==='slash'){const cmd=activeSlashItems()[idx];if(cmd)runSlashCommand(cmd);}
+ }
+ function handleMenuKeydown(event:KeyboardEvent,inSearch=false):boolean{
+   if(event.isComposing||event.keyCode===229)return false;
+   if(!contextMenuOpen||contextMenuOpen==='root')return false;
+   if(event.key==='Escape'){event.preventDefault();closeContextMenu();return true;}
+   const count=activeMenuCount();
+   if(event.key==='ArrowDown'){
+     event.preventDefault();
+     if(count>0){activeMenuIndex=(activeMenuIndex+1)%count;scrollActiveMenuOption();}
+     return true;
+   }
+   if(event.key==='ArrowUp'){
+     event.preventDefault();
+     if(count>0){activeMenuIndex=(activeMenuIndex-1+count)%count;scrollActiveMenuOption();}
+     return true;
+   }
+   if(event.key==='Tab'&&contextMenuOpen!=='slash'){
+     event.preventDefault();
+     switchMentionCategory(event.shiftKey?-1:1);
+     return true;
+   }
+   if((event.key==='ArrowRight'||event.key==='ArrowLeft')&&contextMenuOpen!=='slash'&&(inSearch?mentionQuery==='':mentionQuery==='')){
+     event.preventDefault();
+     switchMentionCategory(event.key==='ArrowRight'?1:-1);
+     return true;
+   }
+   if(event.key==='Enter'&&!event.shiftKey){
+     event.preventDefault();
+     if(count>0)selectActiveMenuItem();
+     return true;
+   }
+   return false;
+ }
+ function onComposerKeydown(event:KeyboardEvent){
+   if(event.isComposing||event.keyCode===229)return;
+   if(handleMenuKeydown(event,false))return;
+   if(event.key==='Escape'&&contextMenuOpen){event.preventDefault();closeContextMenu();return;}
+   if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void execute(send);}
  }
  let timer:ReturnType<typeof setTimeout>|undefined;let destroyed=false;let cursor=0;let epoch=0;let sending=$state(false);
  const t=(k:string)=>i18n.t(`ai.${k}`);
@@ -373,7 +527,20 @@
  }
  async function refresh(){
    await Promise.all([refreshSessions(),(async()=>{
-     [profiles,notes,clients]=await Promise.all([rpc.call<StoredProfile[]>('profile.list'),rpc.call<NotesSnapshot>('notes.list'),rpc.call<McpClientEntry[]>('ai.mcp.list')]);
+     const [p,n,c,sc,pr,fw]=await Promise.allSettled([
+       rpc.call<StoredProfile[]>('profile.list'),
+       rpc.call<NotesSnapshot>('notes.list'),
+       rpc.call<McpClientEntry[]>('ai.mcp.list'),
+       rpc.call<SavedScript[]>('scripts.list'),
+       rpc.call<ProxyResource[]>('proxy.list'),
+       rpc.call<ForwardingRule[]>('forwarding.list'),
+     ]);
+     if(p.status==='fulfilled')profiles=p.value;
+     if(n.status==='fulfilled')notes=n.value;
+     if(c.status==='fulfilled')clients=c.value;
+     if(sc.status==='fulfilled')scripts=sc.value;
+     if(pr.status==='fulfilled')proxies=pr.value;
+     if(fw.status==='fulfilled')forwardingRules=fw.value;
    })()]);
  }
  function openBinding(){bindingOpen=!bindingOpen;if(bindingOpen&&!running&&!sending)void execute(refreshSessions);}
@@ -388,7 +555,38 @@
  function current(token:number,session:string){return !destroyed&&token===epoch&&session===conversation;}
  async function stop(id=generation){const token=++epoch;clearTimeout(timer);if(!id){if(sending&&pendingSendCompletion){await pendingSendCompletion;if(generation&&running)throw Error(t('permissionLocked'));if(!generation)running=false;}else running=false;status=t('canceled');return;}running=true;try{await rpc.call('ai.stop',{id});if(token===epoch){const last=messages.at(-1);if(last?.role==='assistant')appendAiEvent(last,{type:'canceled'});generation='';running=false;status=t('canceled');}}catch(e){if(token===epoch){running=true;error=`${t('failed')}: ${readableAiError((e as Error).message,t)}`;}throw e;}}
  async function newConversation(){try{if(generation)await stop();else void stop();}catch{return;}saveCurrentThread();readAuthorized=false;autoApproved=false;autoConfirm=false;mode='confirm';generationTarget=null;generationExtraTargets=[];extraTargets=[];followLatest=true;messages=[];events=[];context=[];conversation=uuidv4();error='';status='';contextMenuOpen=null;threadMenuOpen=false;}
- async function poll(id:string,token:number,session:string){try{const r=await pollAi(rpc,id,cursor);if(!current(token,session))return;cursor=r.cursor;for(const event of r.events){const last=messages.at(-1);if(last?.role==='assistant')appendAiEvent(last,event,approvalTarget(event));if(event.type!=='delta'){events.push(event);if(event.type==='error')error=readableAiError(event.message??t('failed'),t);if(event.type==='canceled')status=t('canceled');if(event.type==='done')status=t('done');}}void followFeed();if(r.done){running=false;saveCurrentThread();return;}if(current(token,session))timer=setTimeout(()=>void poll(id,token,session),100);}catch(e){if(current(token,session)){const message=readableAiError((e as Error).message,t);error=message;running=true;try{await stop(id);}catch(stopError){error=`${message}; ${t('failed')}: ${(stopError as Error).message}`;}}}}
+ async function syncUpdatedNote(noteId:string,autoAttach=false){
+   try{
+     const store=getNotesStore(rpc);
+     await store.refresh();
+     notes=store.snapshot;
+     const updated=notes.notes.find(n=>n.id===noteId);
+     if(updated){
+       if(context.some(c=>c.kind==='notes'&&c.id===noteId)){
+         context=context.map(c=>c.kind==='notes'&&c.id===noteId?noteContext(updated):c);
+       }else if(autoAttach){
+         context=[...context,noteContext(updated)];
+       }
+     }
+   }catch{/* optional */}
+ }
+ async function syncUpdatedResource(kind:string){
+   try{
+     if(kind==='script'){
+       scripts=await rpc.call<SavedScript[]>('scripts.list');
+       if(typeof document!=='undefined')document.dispatchEvent(new CustomEvent('aerotab:scripts-changed'));
+     }else if(kind==='proxy'){
+       proxies=await rpc.call<ProxyResource[]>('proxy.list');
+       if(typeof document!=='undefined')document.dispatchEvent(new CustomEvent('aerotab:proxies-changed'));
+     }else if(kind==='forwarding'){
+       forwardingRules=await rpc.call<ForwardingRule[]>('forwarding.list');
+       if(typeof document!=='undefined')document.dispatchEvent(new CustomEvent('aerotab:forwarding-changed'));
+     }else if(kind==='setting'){
+       await applyStoredSettingsToUi(rpc);
+     }
+   }catch{/* optional */}
+ }
+ async function poll(id:string,token:number,session:string){try{const r=await pollAi(rpc,id,cursor);if(!current(token,session))return;cursor=r.cursor;for(const event of r.events){const last=messages.at(-1);if(last?.role==='assistant')appendAiEvent(last,event,approvalTarget(event));if(event.type!=='delta'){events.push(event);if(event.type==='result'&&event.allowed!==false&&event.result&&typeof event.result==='object'){const res=event.result as Record<string,unknown>;if(res.saved===true&&typeof res.noteId==='string'){void syncUpdatedNote(res.noteId as string,res.created===true);}if(res.saved===true&&typeof res.resourceKind==='string'){void syncUpdatedResource(res.resourceKind as string);}}if(event.type==='error')error=readableAiError(event.message??t('failed'),t);if(event.type==='canceled')status=t('canceled');if(event.type==='done')status=t('done');}}void followFeed();if(r.done){running=false;saveCurrentThread();return;}if(current(token,session))timer=setTimeout(()=>void poll(id,token,session),100);}catch(e){if(current(token,session)){const message=readableAiError((e as Error).message,t);error=message;running=true;try{await stop(id);}catch(stopError){error=`${message}; ${t('failed')}: ${(stopError as Error).message}`;}}}}
  async function send(){
    const text=message.trim();if(!text||running||sending||troubleshootOpen||destroyed||enabled===false)return;
    // Lock synchronously, before the first await. A pending canceled request keeps
@@ -396,7 +594,7 @@
    sending=true;generation='';pendingSendCompletion=new Promise(resolve=>finishPendingSend=resolve);running=true;events=[];resolved=[];const token=++epoch;const session=conversation;
    generationTarget=readAuthorized&&terminalTarget&&sessions.some(s=>s.id===terminalTarget!.id)?{...terminalTarget}:null;
    generationExtraTargets=generationTarget?extraTargets.filter(t=>t.id!==generationTarget!.id&&sessions.some(s=>s.id===t.id)):[];
-   const history=messages.map(({role,content})=>({role,content}));const request={conversationId:session,message:text,history,context:JSON.parse(JSON.stringify(context)),clients:[...selectedClients],...(providerId?{providerId,model}:{}),...(generationTarget?{terminal:{sessionId:generationTarget.id,readAuthorized:true,mode,autoApproved:mode==='auto'&&autoApproved}}:{}),...(generationExtraTargets.length?{terminals:generationExtraTargets.map(t=>({sessionId:t.id,readAuthorized:true,mode,autoApproved:mode==='auto'&&autoApproved}))}:{})};
+   const history=messages.map(({role,content})=>({role,content}));const serializedContext=context.map(({kind:k,id:cid,label,text:ctext})=>({kind:k,id:cid,label,text:ctext}));const request={conversationId:session,message:text,history,context:serializedContext,clients:[...selectedClients],...(providerId?{providerId,model}:{}),...(generationTarget?{terminal:{sessionId:generationTarget.id,readAuthorized:true,mode,autoApproved:mode==='auto'&&autoApproved}}:{}),...(generationExtraTargets.length?{terminals:generationExtraTargets.map(t=>({sessionId:t.id,readAuthorized:true,mode,autoApproved:mode==='auto'&&autoApproved}))}:{})};
    try{
      const r=await rpc.call<{id:string}>('ai.send',request);
      if(!current(token,session)){generation=r.id;running=true;await stop();return;}
@@ -428,8 +626,8 @@
   {#each choices.unassociated as session (session.id)}<option value={session.id} title={paneTitle(session)}>{paneChoiceLabel(session)}</option>{/each}
  </optgroup>{/if}
 {/snippet}
-<svelte:window onpointerdown={dismissPopovers} onblur={() => { copyMenu = null; contextMenuOpen = null; threadMenuOpen = false; }}
- onkeydown={event => { if (event.key === 'Escape') { copyMenu = null; contextMenuOpen = null; threadMenuOpen = false; } }}/>
+<svelte:window onpointerdown={dismissPopovers} onblur={() => { copyMenu = null; closeContextMenu(); threadMenuOpen = false; }}
+ onkeydown={event => { if (event.key === 'Escape' && !event.isComposing) { copyMenu = null; closeContextMenu(); threadMenuOpen = false; } }}/>
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (delegate copy shortcuts for selectable text and fields) -->
 <div class="chat" role="region" aria-label={t('title')} tabindex="-1"
  data-aerotab-focus-zone="" data-aerotab-ai-panel=""
@@ -563,44 +761,64 @@
     <button type="button" class="menu-item" onclick={()=>openContextMenu('terminal')}><TerminalIcon size={14} aria-hidden="true" /><span>{t('mentionTerminal')}</span><ChevronRight size={13} class="menu-chevron" aria-hidden="true" /></button>
     <button type="button" class="menu-item" onclick={()=>openContextMenu('notes')}><BookOpen size={14} aria-hidden="true" /><span>{t('mentionNote')}</span><ChevronRight size={13} class="menu-chevron" aria-hidden="true" /></button>
     <button type="button" class="menu-item" onclick={()=>openContextMenu('hosts')}><Server size={14} aria-hidden="true" /><span>{t('mentionHost')}</span><ChevronRight size={13} class="menu-chevron" aria-hidden="true" /></button>
+    <button type="button" class="menu-item" onclick={()=>openContextMenu('scripts')}><FileCode2 size={14} aria-hidden="true" /><span>{t('mentionScript')}</span><ChevronRight size={13} class="menu-chevron" aria-hidden="true" /></button>
+    <button type="button" class="menu-item" onclick={()=>openContextMenu('proxies')}><Globe size={14} aria-hidden="true" /><span>{t('mentionProxy')}</span><ChevronRight size={13} class="menu-chevron" aria-hidden="true" /></button>
+    <button type="button" class="menu-item" onclick={()=>openContextMenu('forwarding')}><ArrowLeftRight size={14} aria-hidden="true" /><span>{t('mentionForwarding')}</span><ChevronRight size={13} class="menu-chevron" aria-hidden="true" /></button>
     <button type="button" class="menu-item" onclick={()=>openContextMenu('slash')}><Slash size={14} aria-hidden="true" /><span>{t('slashCommands')}</span><ChevronRight size={13} class="menu-chevron" aria-hidden="true" /></button>
     <div class="menu-sep"></div>
-    <button type="button" class="menu-item" onclick={()=>{contextMenuOpen=null;advanced=!advanced;}}><SlidersHorizontal size={14} aria-hidden="true" /><span>{t('moreOptions')}</span></button>
+    <button type="button" class="menu-item" onclick={()=>{closeContextMenu();advanced=!advanced;}}><SlidersHorizontal size={14} aria-hidden="true" /><span>{t('moreOptions')}</span></button>
    {:else}
     <div class="popover-subhead">
      <button type="button" class="sub-back" onclick={()=>{mentionTrigger=null;openContextMenu('root');}}>←</button>
-     <span>{contextMenuOpen==='notes'?t('mentionNote'):contextMenuOpen==='hosts'?t('mentionHost'):contextMenuOpen==='terminal'?t('mentionTerminal'):t('slashCommands')}</span>
-     {#if contextMenuOpen==='notes'||contextMenuOpen==='hosts'||contextMenuOpen==='terminal'}
-      <div class="sub-tabs">
-       <button type="button" class:active={contextMenuOpen==='notes'} onclick={()=>contextMenuOpen='notes'}>{t('notes')}</button>
-       <button type="button" class:active={contextMenuOpen==='terminal'} onclick={()=>contextMenuOpen='terminal'}>{t('terminal')}</button>
-       <button type="button" class:active={contextMenuOpen==='hosts'} onclick={()=>contextMenuOpen='hosts'}>{t('profile')}</button>
-      </div>
-     {/if}
+     <span>{contextMenuOpen==='notes'?t('mentionNote'):contextMenuOpen==='hosts'?t('mentionHost'):contextMenuOpen==='terminal'?t('mentionTerminal'):contextMenuOpen==='scripts'?t('mentionScript'):contextMenuOpen==='proxies'?t('mentionProxy'):contextMenuOpen==='forwarding'?t('mentionForwarding'):t('slashCommands')}</span>
     </div>
     {#if contextMenuOpen!=='slash'}
-     <input class="menu-search" type="search" placeholder={contextMenuOpen==='notes'?t('searchNotes'):contextMenuOpen==='hosts'?t('searchHosts'):t('searchTerminals')} bind:value={mentionQuery}/>
+     <div class="sub-tabs" role="tablist">
+      <button type="button" role="tab" aria-selected={contextMenuOpen==='notes'} class:active={contextMenuOpen==='notes'} onclick={()=>{contextMenuOpen='notes';activeMenuIndex=0;}}>{t('notes')}</button>
+      <button type="button" role="tab" aria-selected={contextMenuOpen==='terminal'} class:active={contextMenuOpen==='terminal'} onclick={()=>{contextMenuOpen='terminal';activeMenuIndex=0;}}>{t('terminal')}</button>
+      <button type="button" role="tab" aria-selected={contextMenuOpen==='hosts'} class:active={contextMenuOpen==='hosts'} onclick={()=>{contextMenuOpen='hosts';activeMenuIndex=0;}}>{t('profile')}</button>
+      <button type="button" role="tab" aria-selected={contextMenuOpen==='scripts'} class:active={contextMenuOpen==='scripts'} onclick={()=>{contextMenuOpen='scripts';activeMenuIndex=0;}}>{t('script')}</button>
+      <button type="button" role="tab" aria-selected={contextMenuOpen==='proxies'} class:active={contextMenuOpen==='proxies'} onclick={()=>{contextMenuOpen='proxies';activeMenuIndex=0;}}>{t('proxy')}</button>
+      <button type="button" role="tab" aria-selected={contextMenuOpen==='forwarding'} class:active={contextMenuOpen==='forwarding'} onclick={()=>{contextMenuOpen='forwarding';activeMenuIndex=0;}}>{t('forwarding')}</button>
+     </div>
+     <input class="menu-search" type="search" placeholder={contextMenuOpen==='notes'?t('searchNotes'):contextMenuOpen==='hosts'?t('searchHosts'):contextMenuOpen==='terminal'?t('searchTerminals'):contextMenuOpen==='scripts'?t('searchScripts'):contextMenuOpen==='proxies'?t('searchProxies'):t('searchForwarding')} bind:value={mentionQuery} oninput={()=>{activeMenuIndex=0;}} onkeydown={event=>void handleMenuKeydown(event,true)}/>
     {/if}
-    <div class="menu-list">
+    <div class="menu-list" bind:this={menuListEl} role="listbox" aria-label={t('contextMenu')}>
      {#if contextMenuOpen==='notes'}
-      {#each filteredNotes() as note (note.id)}
-       <button type="button" class="menu-item" onclick={()=>attachNoteItem(note)}><BookOpen size={13} aria-hidden="true" /><span class="menu-label">{note.title}</span></button>
+      {#each filteredNotes() as note, i (note.id)}
+       <button type="button" role="option" aria-selected={activeMenuIndex===i} data-menu-active={activeMenuIndex===i} class="menu-item" class:active={activeMenuIndex===i} onmouseenter={()=>{activeMenuIndex=i;}} onclick={()=>void attachNoteItem(note)}><BookOpen size={13} aria-hidden="true" /><span class="menu-label">{note.title}</span></button>
       {:else}<p class="menu-empty">{t('noMatches')}</p>{/each}
      {:else if contextMenuOpen==='hosts'}
-      {#each filteredHosts() as choice (choice.id)}
+      {#each filteredHosts() as choice, i (choice.id)}
        {@const profile=profiles.find(p=>p.id===choice.id)}
        {#if profile}
-        <button type="button" class="menu-item" onclick={()=>attachHostItem(profile)}><Server size={13} aria-hidden="true" /><span class="menu-label">{choice.label}</span><small class="menu-detail">{choice.detail}</small></button>
+        <button type="button" role="option" aria-selected={activeMenuIndex===i} data-menu-active={activeMenuIndex===i} class="menu-item" class:active={activeMenuIndex===i} onmouseenter={()=>{activeMenuIndex=i;}} onclick={()=>void attachHostItem(profile)}><Server size={13} aria-hidden="true" /><span class="menu-label">{choice.label}</span><small class="menu-detail">{choice.detail}</small></button>
        {/if}
       {:else}<p class="menu-empty">{t('noMatches')}</p>{/each}
      {:else if contextMenuOpen==='terminal'}
-      {#each filteredTerminals() as session (session.id)}
-       <button type="button" class="menu-item" onclick={()=>void execute(()=>attachTerminalItem(session))}><TerminalIcon size={13} aria-hidden="true" /><span class="menu-label">{paneLabel(session)}</span></button>
+      {#each filteredTerminals() as session, i (session.id)}
+       <button type="button" role="option" aria-selected={activeMenuIndex===i} data-menu-active={activeMenuIndex===i} class="menu-item" class:active={activeMenuIndex===i} onmouseenter={()=>{activeMenuIndex=i;}} onclick={()=>void execute(()=>attachTerminalItem(session))}><TerminalIcon size={13} aria-hidden="true" /><span class="menu-label">{paneLabel(session)}</span></button>
+      {:else}<p class="menu-empty">{t('noMatches')}</p>{/each}
+     {:else if contextMenuOpen==='scripts'}
+      {#each filteredScripts() as script, i (script.id)}
+       <button type="button" role="option" aria-selected={activeMenuIndex===i} data-menu-active={activeMenuIndex===i} class="menu-item" class:active={activeMenuIndex===i} onmouseenter={()=>{activeMenuIndex=i;}} onclick={()=>void attachScriptItem(script)}><FileCode2 size={13} aria-hidden="true" /><span class="menu-label">{script.name}</span>{#if script.description}<small class="menu-detail">{script.description}</small>{/if}</button>
+      {:else}<p class="menu-empty">{t('noMatches')}</p>{/each}
+     {:else if contextMenuOpen==='proxies'}
+      {#each filteredProxies() as proxy, i (proxy.id)}
+       <button type="button" role="option" aria-selected={activeMenuIndex===i} data-menu-active={activeMenuIndex===i} class="menu-item" class:active={activeMenuIndex===i} onmouseenter={()=>{activeMenuIndex=i;}} onclick={()=>void attachProxyItem(proxy)}><Globe size={13} aria-hidden="true" /><span class="menu-label">{proxy.name}</span><small class="menu-detail">{proxy.config.kind}</small></button>
+      {:else}<p class="menu-empty">{t('noMatches')}</p>{/each}
+     {:else if contextMenuOpen==='forwarding'}
+      {#each filteredForwarding() as rule, i (rule.id)}
+       <button type="button" role="option" aria-selected={activeMenuIndex===i} data-menu-active={activeMenuIndex===i} class="menu-item" class:active={activeMenuIndex===i} onmouseenter={()=>{activeMenuIndex=i;}} onclick={()=>void attachForwardingItem(rule)}><ArrowLeftRight size={13} aria-hidden="true" /><span class="menu-label">{rule.name}</span><small class="menu-detail">{rule.kind} :{rule.bind_port}</small></button>
       {:else}<p class="menu-empty">{t('noMatches')}</p>{/each}
      {:else if contextMenuOpen==='slash'}
-      <button type="button" class="menu-item" onclick={()=>runSlashCommand('clear')}><Plus size={13} aria-hidden="true" /><span>/clear</span><small class="menu-detail">{t('cmdClear')}</small></button>
-      <button type="button" class="menu-item" onclick={()=>runSlashCommand('troubleshoot')}><Sparkles size={13} aria-hidden="true" /><span>/troubleshoot</span><small class="menu-detail">{t('cmdTroubleshoot')}</small></button>
-      {#if currentPane()}<button type="button" class="menu-item" onclick={()=>runSlashCommand('bind')}><TerminalIcon size={13} aria-hidden="true" /><span>/bind</span><small class="menu-detail">{t('cmdBind')}</small></button>{/if}
+      {#each activeSlashItems() as cmd, i (cmd)}
+       <button type="button" role="option" aria-selected={activeMenuIndex===i} data-menu-active={activeMenuIndex===i} class="menu-item" class:active={activeMenuIndex===i} onmouseenter={()=>{activeMenuIndex=i;}} onclick={()=>runSlashCommand(cmd)}>
+        {#if cmd==='clear'}<Plus size={13} aria-hidden="true" /><span>/clear</span><small class="menu-detail">{t('cmdClear')}</small>
+        {:else if cmd==='troubleshoot'}<Sparkles size={13} aria-hidden="true" /><span>/troubleshoot</span><small class="menu-detail">{t('cmdTroubleshoot')}</small>
+        {:else}<TerminalIcon size={13} aria-hidden="true" /><span>/bind</span><small class="menu-detail">{t('cmdBind')}</small>{/if}
+       </button>
+      {:else}<p class="menu-empty">{t('noMatches')}</p>{/each}
      {/if}
     </div>
    {/if}
@@ -612,14 +830,14 @@
    <div class="context-chips" aria-label={t('context')}>
     {#each context as c,index(index)}
      <span class="ctx-chip" title={c.label}>
-      {#if c.kind==='notes'}<BookOpen size={11} aria-hidden="true" />{:else if c.kind==='profile'}<Server size={11} aria-hidden="true" />{:else}<TerminalIcon size={11} aria-hidden="true" />{/if}
+      {#if c.kind==='notes'}<BookOpen size={11} aria-hidden="true" />{:else if c.kind==='profile'}<Server size={11} aria-hidden="true" />{:else if c.kind==='script'}<FileCode2 size={11} aria-hidden="true" />{:else if c.kind==='proxy'}<Globe size={11} aria-hidden="true" />{:else if c.kind==='forwarding'}<ArrowLeftRight size={11} aria-hidden="true" />{:else}<TerminalIcon size={11} aria-hidden="true" />{/if}
       <span class="ctx-label">{c.kind==='terminal'?paneLabel({id:c.id,title:c.label}):c.label}</span>
       <button type="button" class="ctx-remove" aria-label={t('remove')} disabled={running} onclick={()=>context=context.filter((_,i)=>i!==index)}><X size={11} aria-hidden="true" /></button>
      </span>
     {/each}
    </div>
   {/if}
-  <textarea aria-label={t('message')} placeholder={t('placeholder')} rows="3" style:height={`${composerHeight}px`} bind:value={message} oninput={onComposerInput} disabled={running||sending||enabled===false} onkeydown={event=>{if(event.key==='Escape'&&contextMenuOpen){event.preventDefault();contextMenuOpen=null;mentionTrigger=null;return;}if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();void execute(send);}}}></textarea>
+  <textarea bind:this={composerEl} aria-label={t('message')} placeholder={t('placeholder')} rows="3" style:height={`${composerHeight}px`} bind:value={message} oninput={onComposerInput} disabled={running||sending||enabled===false} onkeydown={onComposerKeydown}></textarea>
   <div class="composer-options"><div class="model-select"><select aria-label={t('model')} title={providers.find(p=>p.id===providerId)?.name??t('noProvider')} value={model} onchange={event=>selectModel(event.currentTarget.value)} disabled={running||sending||!providerId}><option value="">{t(providerId?'modelUnavailable':'noProvider')}</option>{#each models as choice}<option value={choice}>{providers.find(p=>p.id===providerId)?.name} · {choice}</option>{/each}</select></div></div>
   <div class="composer-bottom"><div class="composer-tools"><button type="button" bind:this={plusButton} class:active={!!contextMenuOpen||advanced} aria-label={t('addContext')} title={t('addContext')} onclick={()=>openContextMenu('root')}><Plus size={14} aria-hidden="true" />{#if context.length}<small>{context.length}</small>{/if}</button><button type="button" class="terminal-chip" class:active={readAuthorized} title={terminalTarget?paneTitle(terminalTarget):t('terminalTarget')} onclick={openBinding}><TerminalIcon size={12} aria-hidden="true" /><span>{readAuthorized?(extraTargets.length?`${t('linked')} (${1+extraTargets.length})`:t('linked')):t('targetChip')}</span></button></div><select class="mode" aria-label={t('mode')} value={mode} disabled={permissionChanging||sending} onchange={event=>void changeMode(event.currentTarget.value as AiPermissionMode)}><option value="observer">{t('observer')}</option><option value="confirm">{t('confirm')}</option><option value="auto">{t('auto')}</option></select>{#if running||sending}<button type="button" class="send stop" aria-label={t('stop')} title={t('stop')} onclick={()=>execute(stop)}><Square size={12} aria-hidden="true" /></button>{:else}<button type="button" class="send" aria-label={t('sendShort')} title={t('sendShort')} disabled={sending||!message.trim()||enabled===false} onclick={()=>execute(send)}><ArrowUp size={15} aria-hidden="true" /></button>{/if}</div>
  </div>
@@ -1456,9 +1674,11 @@
   }
 
   .sub-tabs {
-    margin-left: auto;
     display: flex;
     gap: 2px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: thin;
   }
 
   .sub-tabs button {
@@ -1468,6 +1688,8 @@
     font-size: var(--text-meta);
     color: var(--color-fg-muted);
     border-radius: var(--radius-xs);
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .sub-tabs button.active {
@@ -1501,6 +1723,11 @@
     border-radius: var(--radius-xs);
     font-size: var(--text-compact);
     color: var(--color-fg);
+  }
+
+  .menu-item.active {
+    background: var(--color-accent-soft);
+    color: var(--color-accent-text);
   }
 
   .menu-item:hover {

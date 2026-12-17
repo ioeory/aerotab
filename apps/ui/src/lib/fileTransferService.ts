@@ -109,8 +109,23 @@ export function getFileTransferService(rpc: RpcClient): FileTransferService {
         const parent = parentPathOf(endpoint, path);
         const name = baseNameOf(path);
         if (!name) return null;
-        const map = await listDirCached(endpoint, parent);
-        return map.get(name) ?? null;
+        try {
+          const map = await listDirCached(endpoint, parent);
+          return map.get(name) ?? null;
+        } catch (err) {
+          if (endpoint === dest && endpoint.kind === 'local') {
+            const msg = String(err).toLowerCase();
+            if (
+              msg.includes('no such file')
+              || msg.includes('not found')
+              || msg.includes('os error 2')
+              || msg.includes('os error 3')
+            ) {
+              return null;
+            }
+          }
+          throw err;
+        }
       }
 
       async function conflict(path: string): Promise<boolean> {

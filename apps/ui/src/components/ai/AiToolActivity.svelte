@@ -14,7 +14,7 @@
    {#if activity.target}<p class="target" data-terminal-target>{t('terminalTarget')}: <strong>{activity.target.title}</strong><small>{activity.target.id}</small></p>{:else}<p>{activity.client??t('externalApproval')}</p>{/if}
    <div class="command"><button type="button" onclick={copy}>{t(copied?'copied':'copy')}</button><pre>{readableAiCommand(activity.call)}</pre></div>
    {#if activity.approval}<details class="arguments"><summary>{t('args')}</summary><pre>{JSON.stringify(activity.call.arguments,null,2)}</pre></details>{/if}
-   {#if activity.state==='approval'}<p class="warning">{t(activity.target?'approvalTitle':'externalApproval')}</p><div class="actions"><button disabled={disabled} onclick={()=>onApprove(false)}>{t('deny')}</button><button class="accept" disabled={disabled} onclick={()=>onApprove(true)}>{t('once')}</button></div>{/if}
+   {#if activity.state==='approval'}<p class="warning">{t(activity.target?'approvalTitle':activity.client==='builtin_notes'?'noteApprovalTitle':activity.client==='builtin_resources'?(activity.call.name==='setting_set'&&activity.call.arguments?.scope==='application.proxy'?'proxyApprovalWarning':'resourceApprovalTitle'):'externalApproval')}</p><div class="actions"><button disabled={disabled} onclick={()=>onApprove(false)}>{t('deny')}</button><button class="accept" disabled={disabled} onclick={()=>onApprove(true)}>{t('once')}</button></div>{/if}
    {#if activity.result!==undefined}<details><summary>{t('result')}</summary><pre>{JSON.stringify(activity.result,null,2)}</pre></details>{/if}
   </div>
  </details>

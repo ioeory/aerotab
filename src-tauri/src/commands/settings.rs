@@ -190,6 +190,9 @@ pub(super) fn register_settings(dispatcher: &Dispatcher, state: Arc<AppState>) {
                 let entries = store.all().map_err(|e| internal(e.to_string()))?;
                 let mut map = serde_yaml::Mapping::new();
                 for mut e in entries {
+                    if e.key == "ai" || e.key.starts_with("ai.") {
+                        continue;
+                    }
                     redact_settings_entry(&e.key, &mut e.value);
                     let v: serde_yaml::Value =
                         serde_yaml::to_value(&e.value).map_err(|err| internal(err.to_string()))?;

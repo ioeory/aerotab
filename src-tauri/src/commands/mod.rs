@@ -110,6 +110,7 @@ mod maintenance_commands;
 #[path = "../sync/projection.rs"]
 mod projection;
 
+mod backup;
 mod profiles;
 mod remote_desktop;
 mod session;
@@ -124,6 +125,7 @@ mod vault;
 
 pub use ssh_helpers::mcp_run_command;
 
+use backup::register_backup;
 use profiles::{
     register_known_hosts, register_profiles, register_resources, register_secret, require_profiles,
 };
@@ -277,6 +279,8 @@ pub struct LocalPty {
 pub struct SshSessionEntry {
     pub shell: Arc<SshShell>,
     pub rx: SharedOutput,
+    pub profile_id: Option<Uuid>,
+    pub host: Option<String>,
 }
 
 pub struct SerialSessionEntry {
@@ -460,6 +464,7 @@ pub fn register_all(dispatcher: &Dispatcher, state: Arc<AppState>) {
     register_remote(dispatcher, state.clone());
     register_remote_desktop(dispatcher, state.clone());
     register_settings(dispatcher, state.clone());
+    register_backup(dispatcher, state.clone());
     register_vault(dispatcher, state.clone());
     register_terminal(dispatcher, state.clone());
     register_plugins(dispatcher, state.clone());

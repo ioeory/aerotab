@@ -267,6 +267,9 @@
     timer = setInterval(() => {
       void refreshTasks();
     }, 750);
+    const onScriptsChanged = () => { void action(load); };
+    document.addEventListener('aerotab:scripts-changed', onScriptsChanged);
+    return () => document.removeEventListener('aerotab:scripts-changed', onScriptsChanged);
   });
 
   // Unmount stops observation, not execution. Reopening lists retained tasks.

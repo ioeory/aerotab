@@ -17,7 +17,7 @@
 - **Pane layout** — splits, drag-reorder, maximize, session workspaces
 - **SFTP** — dual-pane local/remote browser, drag-and-drop, pause/resume transfers
 - **Encrypted config sync** — Git, WebDAV, S3-compatible object storage, or Google Drive app data; profiles, settings, shortcuts, plugin metadata, and opt-in Notes / Vault entries
-- **AI chat** — multiple OpenAI-compatible, Anthropic, and Ollama providers; explicit context selection, external MCP tools, and one bound visible terminal with Observer / Confirm / explicitly authorized Auto modes
+- **AI chat** — multiple OpenAI-compatible, Anthropic, and Ollama providers; keyboard-navigable inline `@` context mentions (notes, terminals, hosts, scripts, proxies, port forwarding), built-in note creation/editing/host-linking, script/proxy/forwarding/allowlisted settings (`ssh`, `sftp`, `hotkeys`, `application.proxy`) configuration with one-use approval, external MCP tools, and one bound visible terminal with Observer / Confirm / explicitly authorized Auto modes
 - **Workbench** — resizable primary navigation and docked / floating Files, Notes, system, and AI panels around session panes
 - **MCP automation** — permission-scoped notes / workspace context and locally approved, bounded-concurrency script batches
 - **Terminal views & diagnostics** — WebView termgrid / native GPU view switching, xterm fallbacks, stable resize / scrollbar geometry, pointer-captured sidebar / panel resizing, and JSON diagnostic export
@@ -27,6 +27,7 @@
 - **Remote desktop** — RDP / VNC profiles with optional SSH tunnel
 - **X11 forwarding** — per-session (Unix), enabled in Settings → SSH
 - **Host stats** — CPU/memory/disk in the status area (separate exec channel)
+- **Backup & restore** — Settings → Config file supports portable JSON export/import of settings, hotkeys, connection profiles, and notes/folders (inline secrets redacted by default), with conflict preview and merge / overwrite / replace modes
 - **Connection import** — Settings → Profiles → **Import connections…** (or command palette). Sources: WindTerm, Termius, OpenSSH config, CSV, PuTTY `.reg`, MobaXterm, Xshell, SecureCRT, Tabby/AeroTab export. Preview step supports **search**, grouped folders (expand/collapse), select all/invert, **batch auth** (username, password, key, agent, Vault — applied on import), match auth from existing profiles, and **overwrite** confirmation for duplicates.
 
 ## Quick start
@@ -80,7 +81,7 @@ Release tags (`vX.Y.Z`) automatically build and publish multi-arch (`linux/amd64
 ```bash
 docker pull ghcr.io/<owner>/<repo>-web:latest
 # Or pin a specific release tag:
-docker pull ghcr.io/<owner>/<repo>-web:0.3.9
+docker pull ghcr.io/<owner>/<repo>-web:0.4.8
 ```
 
 ### Run from source
@@ -149,7 +150,7 @@ Protocol details: [docs/sync-protocol.md](docs/sync-protocol.md).
 Configure providers in Settings → AI; API keys stay in the OS keyring. Presets include OpenAI, Anthropic, Ollama, DeepSeek (OpenAI-compatible), and a custom OpenAI-compatible endpoint. Remote endpoints require HTTPS; loopback HTTP is supported for local services such as Ollama.
 
 - Bind one visible terminal and explicitly authorize output reads. **Observer** is read-only; **Confirm** approves each exact terminal input / interrupt; **Auto** requires explicit authorization for that bound session. Changing terminal, revoking access, or starting a new conversation clears authorization.
-- External MCP tool calls still need their own approval; terminal Auto does not authorize arbitrary external tools. Treat terminal output, notes, resources, and prompts as untrusted context.
+- External MCP tool calls and built-in note/resource/settings writes still need their own one-use approval (note creation/updates/host-linking, scripts, proxies, forwarding rules, and allowlisted `ssh` / `sftp` / `hotkeys` / `application.proxy` settings; dangerous binary paths and embedded proxy URL credentials are blocked). Terminal Auto does not authorize arbitrary external tools or note/config writes. Treat terminal output, notes, resources, and prompts as untrusted context.
 - Configurable execution budgets default to **12 model rounds / 30 tool calls / 3 consecutive waits** (not billing limits). Exhaustion ends tool execution and requests a summary; it does not terminate an already-running shell command. Terminal reads / waits do not establish an exit code or prove success.
 - WebView shared-core rendering and native GPU surfaces are distinct views; platform availability and overlay / fallback rules apply. Wayland native embedding remains unsupported. Native-surface drag behavior and Windows Sandbox smoke results must be verified on the target machine, not inferred from unit tests or a successful build.
 - Export diagnostics from Application settings or the command palette. The JSON includes sanitized failures and bounded terminal geometry events, not a terminal transcript; review it before sharing.

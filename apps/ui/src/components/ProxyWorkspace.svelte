@@ -59,6 +59,9 @@
   }
   onMount(() => {
     void perform(refresh);
+    const onProxiesChanged = () => { void perform(refresh); };
+    document.addEventListener('aerotab:proxies-changed', onProxiesChanged);
+    return () => document.removeEventListener('aerotab:proxies-changed', onProxiesChanged);
   });
 </script>
 
