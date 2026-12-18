@@ -28,7 +28,7 @@ COPY tools/bench ./tools/bench
 COPY third_party/tao ./third_party/tao
 
 RUN cargo build --release --locked -p aerotab-core --no-default-features --bin aerotab-web \
- && cargo build --release --locked -p aerotab-remote --no-default-features --bin aerotab-remote-helper
+ && cargo build --release --locked -p aerotab-remote --no-default-features --features helper-bin --bin aerotab-remote-helper
 
 
 FROM debian:bookworm-slim AS runtime

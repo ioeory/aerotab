@@ -59,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "aerotab-remote"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "anyhow",
  "des 0.8.1",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "aerotab-shared"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "argon2",
  "async-trait",

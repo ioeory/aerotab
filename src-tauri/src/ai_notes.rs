@@ -760,11 +760,12 @@ mod tests {
             }
         }))
         .unwrap();
-        let (ids, names) = resolve_profile_links(&[p.clone()], &[], &["kmovh-freu".into()]);
+        let (ids, names) =
+            resolve_profile_links(std::slice::from_ref(&p), &[], &["kmovh-freu".into()]);
         assert_eq!(ids, vec![p.id.to_string()]);
         assert_eq!(names, vec!["kmovh-freu"]);
 
-        let (ids2, _) = resolve_profile_links(&[p.clone()], &[], &["10.10.0.5".into()]);
+        let (ids2, _) = resolve_profile_links(std::slice::from_ref(&p), &[], &["10.10.0.5".into()]);
         assert_eq!(ids2, vec![p.id.to_string()]);
     }
 }
