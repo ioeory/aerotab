@@ -135,9 +135,9 @@ use settings::{register_plugins, register_settings, require_settings};
 use sftp::{register_sftp, register_ssh_stats};
 use ssh_helpers::{
     load_effective_catalog, load_group_defaults, load_proxies, load_ssh_transport_settings,
-    load_ssh_x11_options, materialize_ssh_profile, oauth_https_credentials, parse_oauth_provider,
-    register_oauth, register_remote, register_tunnel, resolve_ssh_profile,
-    validate_affected_profiles,
+    load_ssh_x11_options, load_terminal_prompt_config, materialize_ssh_profile,
+    oauth_https_credentials, parse_oauth_provider, register_oauth, register_remote,
+    register_tunnel, resolve_ssh_profile, validate_affected_profiles,
 };
 use sync::{
     configure_sync_approval, default_sync_protocol, invalidate_sync_approval, register_sync,

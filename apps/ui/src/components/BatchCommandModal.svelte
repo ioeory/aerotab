@@ -127,7 +127,7 @@
 <div
   data-aerotab-modal=""
   data-aerotab-batch-command=""
-  class="fixed inset-0 z-[70] bg-black/55 grid place-items-center p-6"
+  class="fixed inset-0 z-[70] bg-[var(--color-overlay)] grid place-items-center p-6"
   role="dialog"
   aria-modal="true"
   aria-labelledby="batch-cmd-title"

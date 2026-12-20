@@ -401,7 +401,7 @@
   <div use:portal class="contents">
     <div
       role="presentation"
-      class="fixed inset-0 z-[70] bg-black/55"
+      class="fixed inset-0 z-[70] bg-[var(--color-overlay)]"
       data-aerotab-modal=""
       onclick={onClose}
     ></div>

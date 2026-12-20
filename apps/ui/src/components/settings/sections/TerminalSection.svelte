@@ -12,6 +12,8 @@
   import type { RpcClient } from '../../../lib/rpc';
   import { settingsCoord } from '../../../lib/settingsStore.svelte';
   import { i18n } from '../../../lib/i18n.svelte';
+  import { applyWindowSettings, getWindowSettings } from '../../../lib/windowSettings';
+  import { getSessionInfo, type DesktopSessionInfo } from '../../../lib/sessionInfo';
 
   interface Props {
     rpc: RpcClient;
@@ -23,6 +25,8 @@
   type BellMode = 'off' | 'visual' | 'audible';
   type RightClick = 'menu' | 'paste' | 'select-word';
   type LinkModifier = 'none' | 'ctrl' | 'alt' | 'meta';
+  type PromptKind = 'none' | 'starship' | 'oh-my-posh' | 'oh-my-zsh';
+  type PromptSymbolPreset = 'plain' | 'nerd';
 
   // terminal
   let scrollback = $state(2000);
@@ -42,12 +46,35 @@
   let autoOpenTerminal = $state(true);
   let restoreTabs = $state(true);
 
+  // terminal prompt (XPipe-style non-invasive remote SSH prompt)
+  let promptKind = $state<PromptKind>('none');
+  let promptSymbolPreset = $state<PromptSymbolPreset>('plain');
+  let promptCustomConfig = $state('');
+  let promptOmzTheme = $state('robbyrussell');
+
   // behaviour
   let copyOnSelect = $state(false);
   let rightClickAction = $state<RightClick>('menu');
   let middleClickPaste = $state(false);
 
+  // transparency (stored in settings key `window` for Rust startup compatibility)
+  let opacity = $state(100);
+  let acrylic = $state(false);
+  let vibrancy = $state(false);
+  let initialOpaqueLaunch = $state(true);
+  let windowExtras: Record<string, unknown> = {};
+  let appliedWindow: Record<string, unknown> = { ...getWindowSettings() };
+  let windowLoaded = false;
+  let desktopSession = $state<DesktopSessionInfo | null>(null);
+  const showWaylandOpacityHint = $derived(!!desktopSession?.wayland && opacity < 100);
+  const showOpacityRestartHint = $derived(initialOpaqueLaunch && (opacity < 99.5 || acrylic || vibrancy));
+
   function markDirty() { settingsCoord.markDirty('terminal'); }
+  function markTransparencyDirty() {
+    if (!loaded) return;
+    settingsCoord.markDirty('terminal');
+    applyWindowSettings({ ...getWindowSettings(), opacity, acrylic, vibrancy });
+  }
 
   let loaded = $state(false);
   let loading = $state(false);
@@ -78,6 +105,17 @@
         if (typeof v.experimentalTransferDetection === 'boolean') experimentalTransferDetection = v.experimentalTransferDetection;
         if (typeof v.autoOpenTerminal === 'boolean') autoOpenTerminal = v.autoOpenTerminal;
         if (typeof v.restoreTabs === 'boolean') restoreTabs = v.restoreTabs;
+        if (v.prompt && typeof v.prompt === 'object') {
+          const p = v.prompt as Record<string, unknown>;
+          if (p.kind === 'none' || p.kind === 'starship' || p.kind === 'oh-my-posh' || p.kind === 'oh-my-zsh') {
+            promptKind = p.kind;
+          }
+          if (p.symbolPreset === 'plain' || p.symbolPreset === 'nerd') {
+            promptSymbolPreset = p.symbolPreset;
+          }
+          if (typeof p.customConfig === 'string') promptCustomConfig = p.customConfig;
+          if (typeof p.omzTheme === 'string' && p.omzTheme.trim()) promptOmzTheme = p.omzTheme;
+        }
       }
       const b = await rpc.call<{ value: unknown }>('settings.get', { key: 'behavior' });
       if (b.value && typeof b.value === 'object') {
@@ -92,6 +130,24 @@
         }
         if (typeof v.middleClickPaste === 'boolean') middleClickPaste = v.middleClickPaste;
       }
+      const w = await rpc.call<{ value: unknown }>('settings.get', { key: 'window' });
+      if (w.value && typeof w.value === 'object') {
+        const v = w.value as Record<string, unknown>;
+        windowExtras = { ...v };
+        if (typeof v.opacity === 'number') opacity = v.opacity;
+        if (typeof v.acrylic === 'boolean') acrylic = v.acrylic;
+        if (typeof v.vibrancy === 'boolean') vibrancy = v.vibrancy;
+        applyWindowSettings(v, { replace: true });
+      } else {
+        windowExtras = {};
+        opacity = 100;
+        acrylic = false;
+        vibrancy = false;
+        applyWindowSettings({}, { replace: true });
+      }
+      initialOpaqueLaunch = opacity >= 99.5 && !acrylic && !vibrancy;
+      appliedWindow = { ...getWindowSettings() };
+      windowLoaded = true;
       loaded = true;
     } catch (e) {
       loadError = (e as Error).message ?? String(e);
@@ -109,6 +165,12 @@
         pasteMultilineWarn, pasteFlattenNewlines, pasteTrimWhitespace,
         experimentalTransferDetection,
         autoOpenTerminal, restoreTabs,
+        prompt: {
+          kind: promptKind,
+          symbolPreset: promptSymbolPreset,
+          customConfig: promptCustomConfig,
+          omzTheme: promptOmzTheme.trim() || 'robbyrussell',
+        },
       },
     });
     await rpc.call('settings.set', {
@@ -121,13 +183,30 @@
         middleClickPaste,
       },
     });
+    const nextWindow = { ...windowExtras, opacity, acrylic, vibrancy };
+    await rpc.call('settings.set', { key: 'window', value: nextWindow });
+    windowExtras = nextWindow;
+    applyWindowSettings(nextWindow, { replace: true });
+    appliedWindow = { ...getWindowSettings() };
+    settingsCoord.bumpRev();
+  }
+
+  async function refreshDesktopSession() {
+    try { desktopSession = await getSessionInfo(rpc); }
+    catch { desktopSession = null; }
   }
 
   onMount(() => {
     settingsCoord.registerSaver('terminal', save);
-    void load();
+    void (async () => {
+      await load();
+      await refreshDesktopSession();
+    })();
   });
-  onDestroy(() => settingsCoord.unregisterSaver('terminal'));
+  onDestroy(() => {
+    if (windowLoaded) applyWindowSettings(appliedWindow, { replace: true });
+    settingsCoord.unregisterSaver('terminal');
+  });
 </script>
 
 <div class="settings-section">
@@ -145,7 +224,77 @@
       <option value="webgl">xterm WebGL</option>
       <option value="dom">xterm DOM (most compatible)</option>
     </select>
-    <div class="help">Save 后就地切换前端并尽量保留滚动缓冲。Native 在 Rust 中解析 ANSI 并推送 damage 帧（IME、链接、鼠标上报、trzsz）。窗口半透明时仍走 Native（Canvas2D）；仅 xterm Canvas/WebGL 会降级为 DOM。</div>
+    <div class="help">Save 后就地切换前端并尽量保留滚动缓冲。Native 在 Rust 中解析 ANSI 并推送 damage 帧（IME、链接、鼠标上报、trzsz）。窗口半透明时仍走 Native（WebGL2 / Canvas2D）；仅 xterm Canvas/WebGL 会降级为 DOM。</div>
+  </div>
+
+  <div>
+    <div class="section-h">{i18n.t('settings.terminal.transparency')}</div>
+    <label for="tm-opacity" class="lbl">{i18n.t('settings.terminal.opacity', { value: opacity })}</label>
+    <input
+      id="tm-opacity"
+      type="range"
+      min="40"
+      max="100"
+      step="1"
+      bind:value={opacity}
+      oninput={markTransparencyDirty}
+      class="opacity-range"
+    />
+    <div class="help">{i18n.t('settings.terminal.opacityHelp')}</div>
+    {#if showOpacityRestartHint}
+      <div class="help opacity-warn">{i18n.t('settings.terminal.opacityRestartHint')}</div>
+    {/if}
+    {#if showWaylandOpacityHint}
+      <div class="help opacity-warn">{i18n.t('window.waylandOpacityHint')}</div>
+    {/if}
+    <label class="row mt-3">
+      <input type="checkbox" bind:checked={acrylic} onchange={markTransparencyDirty} />
+      {i18n.t('window.acrylic')}
+    </label>
+    <label class="row mt-2">
+      <input type="checkbox" bind:checked={vibrancy} onchange={markTransparencyDirty} />
+      {i18n.t('window.vibrancy')}
+    </label>
+  </div>
+
+  <div>
+    <div class="section-h">{i18n.t('settings.terminal.prompt')}</div>
+    <label for="tm-prompt-kind" class="lbl">{i18n.t('settings.terminal.promptTool')}</label>
+    <select id="tm-prompt-kind" bind:value={promptKind} onchange={markDirty} class="select">
+      <option value="none">{i18n.t('settings.terminal.promptNone')}</option>
+      <option value="starship">Starship</option>
+      <option value="oh-my-posh">Oh My Posh</option>
+      <option value="oh-my-zsh">Oh My Zsh</option>
+    </select>
+    <div class="help">{i18n.t('settings.terminal.promptHelp')}</div>
+    {#if promptKind === 'starship' || promptKind === 'oh-my-posh'}
+      <label for="tm-prompt-symbols" class="lbl mt-3">{i18n.t('settings.terminal.promptSymbols')}</label>
+      <select id="tm-prompt-symbols" bind:value={promptSymbolPreset} onchange={markDirty} class="select">
+        <option value="plain">{i18n.t('settings.terminal.promptSymbolsPlain')}</option>
+        <option value="nerd">{i18n.t('settings.terminal.promptSymbolsNerd')}</option>
+      </select>
+      <label for="tm-prompt-custom" class="lbl mt-3">{i18n.t('settings.terminal.promptCustom')}</label>
+      <textarea
+        id="tm-prompt-custom"
+        rows="5"
+        bind:value={promptCustomConfig}
+        oninput={markDirty}
+        class="input prompt-textarea"
+        placeholder={promptKind === 'starship' ? 'format = "$username@$hostname $directory$character"' : '{ "version": 3, "blocks": [] }'}
+      ></textarea>
+      <div class="help">{i18n.t('settings.terminal.promptCustomHelp')}</div>
+    {:else if promptKind === 'oh-my-zsh'}
+      <label for="tm-prompt-omz-theme" class="lbl mt-3">{i18n.t('settings.terminal.promptOmzTheme')}</label>
+      <input
+        id="tm-prompt-omz-theme"
+        type="text"
+        bind:value={promptOmzTheme}
+        oninput={markDirty}
+        class="input"
+        placeholder="robbyrussell"
+      />
+      <div class="help">{i18n.t('settings.terminal.promptOmzHelp')}</div>
+    {/if}
   </div>
 
   <div>
@@ -274,4 +423,9 @@
   </div>
   </fieldset>
 </div>
-<style>.settings-fields { border: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 24px; }</style>
+<style>
+  .settings-fields { border: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 24px; }
+  .opacity-range { width: 100%; max-width: 380px; }
+  .opacity-warn { color: var(--color-warning); }
+  .prompt-textarea { font-family: var(--font-mono); font-size: 12px; width: 100%; resize: vertical; }
+</style>

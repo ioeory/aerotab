@@ -242,7 +242,7 @@
   }
 
   .brand-dot {
-    color: var(--color-accent);
+    color: var(--color-accent-text);
   }
 
   .nav-scroll {
@@ -327,7 +327,7 @@
     bottom: 6px;
     width: 2.5px;
     border-radius: 0 2px 2px 0;
-    background: var(--color-accent);
+    background: var(--color-accent-text);
   }
 
   .nav-btn:focus-visible {
@@ -352,7 +352,7 @@
   .nav-btn.active .nav-count {
     background: var(--color-accent-soft);
     color: var(--color-accent-text);
-    border-color: color-mix(in oklab, var(--color-accent) 35%, var(--color-border-soft));
+    border-color: color-mix(in oklab, var(--color-accent-text) 35%, var(--color-border-soft));
   }
 
   .collapsed .nav-btn {

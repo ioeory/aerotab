@@ -289,7 +289,7 @@
               </span>
             {/if}
             {#if p.favorite}
-              <Star size={10} class="shrink-0 text-[var(--color-accent)]" fill="currentColor" />
+              <Star size={10} class="shrink-0 text-[var(--color-accent-text)]" fill="currentColor" />
             {/if}
           </div>
           <div class="profile-list-row-endpoint truncate">{profileEndpointLabel(p)}</div>
@@ -440,7 +440,7 @@
   }
   .profile-list-row-connect-hint {
     font-size: 12px;
-    color: var(--color-accent);
+    color: var(--color-accent-text);
     opacity: 0.75;
   }
   .profile-list-row--settings .profile-list-row-endpoint {
@@ -483,8 +483,8 @@
   }
   .profile-tag-more-wrap:hover .profile-tag-more,
   .profile-tag-more[aria-expanded='true'] {
-    color: var(--color-accent);
-    background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+    color: var(--color-accent-text);
+    background: color-mix(in srgb, var(--color-accent-text) 14%, transparent);
   }
   .profile-tag-all-popover {
     position: fixed;
@@ -521,15 +521,15 @@
     background: var(--color-panel-2);
   }
   .profile-list-row--focused {
-    background: color-mix(in srgb, var(--color-accent) 10%, var(--color-panel-2));
-    outline: 1px solid color-mix(in srgb, var(--color-accent) 45%, transparent);
+    background: color-mix(in srgb, var(--color-accent-text) 10%, var(--color-panel-2));
+    outline: 1px solid color-mix(in srgb, var(--color-accent-text) 45%, transparent);
     outline-offset: -1px;
   }
   .profile-list-row--selected {
-    background: color-mix(in srgb, var(--color-accent) 18%, var(--color-panel-2));
+    background: color-mix(in srgb, var(--color-accent-text) 18%, var(--color-panel-2));
   }
   .profile-list-row--settings.profile-list-row--selected {
-    border-color: color-mix(in srgb, var(--color-accent) 35%, var(--color-border-soft));
+    border-color: color-mix(in srgb, var(--color-accent-text) 35%, var(--color-border-soft));
   }
   .health-chip {
     display: inline-flex;
@@ -579,13 +579,13 @@
     cursor: pointer;
   }
   .action-chip--active {
-    color: var(--color-accent);
+    color: var(--color-accent-text);
   }
   .action-chip--danger:hover {
     color: var(--color-danger);
   }
   .action-chip:hover {
-    color: var(--color-accent);
+    color: var(--color-accent-text);
     background: var(--color-panel-2);
   }
 </style>

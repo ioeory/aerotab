@@ -244,7 +244,7 @@
         endPaneDrag();
       }}
       class:ring-1={paneDropTabId === tab.id}
-      class:ring-[var(--color-accent)]={paneDropTabId === tab.id}
+      class:ring-[var(--color-accent-text)]={paneDropTabId === tab.id}
       onpointerdown={(e) => {
         if (e.button === 0) activateTab(tab.id);
       }}
@@ -254,11 +254,11 @@
       onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') activateTab(tab.id); }}
       class="tab-shell group flex items-center gap-2 px-3 py-1.5 rounded-t-md cursor-pointer text-[12.5px] border-t border-l border-r
              {isActive
-               ? 'bg-[var(--color-bg)] border-[var(--color-border)] text-[var(--color-fg)]'
-               : 'bg-[var(--color-panel)] border-transparent text-[var(--color-fg-muted)] hover:text-[var(--color-fg)] hover:bg-[var(--color-panel-2)]'}
-             {dragIdx === i ? 'opacity-60 ring-1 ring-[var(--color-accent)]' : ''}"
+               ? 'bg-[var(--color-bg)] border-[var(--color-border-soft)] text-[var(--color-fg)]'
+               : 'bg-transparent border-transparent text-[var(--color-fg-muted)] hover:text-[var(--color-fg)] hover:bg-[var(--color-surface-hover)]'}
+             {dragIdx === i ? 'opacity-60 ring-1 ring-[var(--color-accent-text)]' : ''}"
     >
-      <Icon size={13} class={isActive ? 'text-[var(--color-accent)]' : ''} />
+      <Icon size={13} class={isActive ? 'text-[var(--color-accent-text)]' : ''} />
       <span class="truncate max-w-[180px]" title={tabs.displayTitle(tab)}>{tabs.displayTitle(tab)}</span>
       {#if tab.kind !== 'transfer' && tab.panes.length > 1}
         <span class="text-[12px] px-1 rounded bg-[var(--color-panel-2)] text-[var(--color-fg-muted)]">
@@ -270,7 +270,7 @@
         {#if act === 'bell'}
           <span class="w-1.5 h-1.5 rounded-full bg-[var(--color-danger)] animate-pulse" title={i18n.t('tabbar.bell')}></span>
         {:else if act === 'output'}
-          <span class="w-1.5 h-1.5 rounded-full bg-[var(--color-accent)]" title={i18n.t('tabbar.newOutput')}></span>
+          <span class="w-1.5 h-1.5 rounded-full bg-[var(--color-accent-text)]" title={i18n.t('tabbar.newOutput')}></span>
         {/if}
       {/if}
       <button
@@ -355,7 +355,7 @@
       <button
         type="button"
         role="menuitem"
-        class="ctx-item w-full gap-2 {isActive ? 'text-[var(--color-accent)] bg-[var(--color-panel-2)]' : ''}"
+        class="ctx-item w-full gap-2 {isActive ? 'text-[var(--color-accent-text)] bg-[var(--color-panel-2)]' : ''}"
         onclick={() => { tabListOpen = false; activateTab(tab.id); }}
       >
         <Icon size={13} class="shrink-0" />
@@ -366,7 +366,7 @@
         {#if act === 'bell'}
           <span class="shrink-0 w-1.5 h-1.5 rounded-full bg-[var(--color-danger)]"></span>
         {:else if act === 'output'}
-          <span class="shrink-0 w-1.5 h-1.5 rounded-full bg-[var(--color-accent)]"></span>
+          <span class="shrink-0 w-1.5 h-1.5 rounded-full bg-[var(--color-accent-text)]"></span>
         {/if}
       </button>
     {/each}
@@ -457,7 +457,7 @@
     min-width: 0;
     gap: 4px;
     padding: 5px 8px 0;
-    background: var(--color-bg-soft);
+    background: var(--color-panel);
     border-bottom: 1px solid var(--color-border-soft);
     font-size: var(--text-compact);
   }
@@ -470,7 +470,7 @@
     margin-bottom: 4px;
     padding-left: 6px;
     border-left: 1px solid var(--color-border-soft);
-    background: var(--color-bg-soft);
+    background: var(--color-panel);
   }
   .tab-shell {
     position: relative;
@@ -487,10 +487,11 @@
       border-color var(--duration-fast) ease;
   }
   .tab-shell[aria-selected='true'] {
-    background: var(--color-panel);
+    background: var(--color-bg);
+    color: var(--color-fg);
     border-color: var(--color-border-soft);
-    border-bottom-color: var(--color-panel);
-    box-shadow: inset 0 2px 0 var(--color-accent);
+    border-bottom-color: var(--color-bg);
+    box-shadow: inset 0 2px 0 var(--color-accent-text);
   }
   .tab-shell > span:not(.truncate) {
     font-size: var(--text-meta);

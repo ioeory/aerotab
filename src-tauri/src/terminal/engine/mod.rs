@@ -325,11 +325,16 @@ impl TerminalEngine {
     }
 
     /// Spawn the output pump. Must be called from within a tokio runtime.
+    ///
+    /// Uses leading-edge + trailing-edge coalescing: an idle chunk (at least
+    /// `FRAME_INTERVAL` since the previous emit) emits immediately without
+    /// waiting 16 ms, while bursts inside a frame window batch together.
     pub fn start(self: &Arc<Self>, output: SharedOutput) {
         let me = self.clone();
         let handle = tokio::spawn(async move {
             let mut rx = output.lock().await;
             let mut closed = false;
+            let mut last_emit: Option<tokio::time::Instant> = None;
             loop {
                 tokio::select! {
                     chunk = rx.recv(), if !closed => match chunk {
@@ -339,7 +344,24 @@ impl TerminalEngine {
                     _ = me.redraw.notified() => {}
                 }
                 if !closed {
-                    let deadline = tokio::time::Instant::now() + FRAME_INTERVAL;
+                    loop {
+                        match rx.try_recv() {
+                            Ok(bytes) => me.ingest_observed(&bytes),
+                            Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                                closed = true;
+                                me.mark_exited();
+                                break;
+                            }
+                        }
+                    }
+                }
+                let now = tokio::time::Instant::now();
+                let should_coalesce = !closed
+                    && last_emit
+                        .is_some_and(|prev| now.saturating_duration_since(prev) < FRAME_INTERVAL);
+                if should_coalesce {
+                    let deadline = last_emit.unwrap() + FRAME_INTERVAL;
                     loop {
                         tokio::select! {
                             biased;
@@ -352,6 +374,7 @@ impl TerminalEngine {
                     }
                 }
                 me.emit();
+                last_emit = Some(tokio::time::Instant::now());
             }
         });
         *self.pump.lock().unwrap() = Some(handle);
@@ -1844,6 +1867,39 @@ mod tests {
             .expect("frame in time")
             .expect("frame");
         assert_eq!(decode(&f).header.kind, frame::KIND_FULL);
+        e.close();
+    }
+
+    #[tokio::test]
+    async fn idle_chunk_emits_without_frame_interval_delay() {
+        let (e, _pty_rx) = engine(10, 2);
+        let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>(8);
+        let (frame_tx, mut frame_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        e.set_sink(Some(Arc::new(move |f| {
+            let _ = frame_tx.send(f);
+        })));
+        e.start(SessionOutput::new(out_rx));
+        // Drain initial full snapshot frame from set_sink/start.
+        let _ = tokio::time::timeout(Duration::from_secs(1), frame_rx.recv())
+            .await
+            .expect("initial snapshot")
+            .expect("frame");
+        // Ensure we are idle past one FRAME_INTERVAL before sending the keystroke echo.
+        tokio::time::sleep(FRAME_INTERVAL + Duration::from_millis(8)).await;
+        let sent_at = tokio::time::Instant::now();
+        out_tx.send(b"x".to_vec()).await.unwrap();
+        let f = tokio::time::timeout(Duration::from_secs(1), frame_rx.recv())
+            .await
+            .expect("leading-edge frame")
+            .expect("frame");
+        let elapsed = sent_at.elapsed();
+        assert!(row_text(&decode(&f), 0).starts_with('x'));
+        assert!(
+            elapsed < FRAME_INTERVAL,
+            "idle chunk waited {:?} >= FRAME_INTERVAL {:?}",
+            elapsed,
+            FRAME_INTERVAL
+        );
         e.close();
     }
 

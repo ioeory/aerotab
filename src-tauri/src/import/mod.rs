@@ -72,7 +72,7 @@ pub fn resolve_import_path(source: &str, path: Option<&str>) -> Result<PathBuf, 
             .first()
             .map(|p| PathBuf::from(&p.path))
             .ok_or_else(|| {
-                "Xshell Sessions folder not found; browse for a folder or .xsh file".into()
+                "Xshell Sessions folder not found; browse for a folder or .xts / .xsh file".into()
             }),
         "tabby" => detect_tabby_paths()
             .paths

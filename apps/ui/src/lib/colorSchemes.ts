@@ -35,6 +35,47 @@ function s(
 // or claim license verification for that pre-existing data; additions below
 // are original AeroTab recipes, not copied from third-party projects.
 export const COLOR_SCHEMES: ColorScheme[] = [
+  // Featured AeroTab ergonomic studio palettes (5 Light / Dark families).
+  s('aero-alabaster-light', 'Alabaster Light',
+    '#fbfbfa', '#1f2328', '#1d56b8', '#dbe6f7',
+    ['#1f2328','#b8303e','#226c3d','#8a580c','#1d56b8','#743da8','#156a78','#6a6c72',
+     '#6f7177','#c93444','#287b46','#9c630e','#2563c9','#864ac0','#197b8b','#141518']),
+  s('aero-carbon-studio-dark', 'Carbon Studio Dark',
+    '#161618', '#e2e2e6', '#7ea8f8', '#2a354b',
+    ['#1d1d20','#ee95a1','#8fd29d','#e4bf7c','#7ea8f8','#c4a6f0','#7acbd5','#d0d0d6',
+     '#74747e','#f5aeb8','#a6e0b3','#efd096','#9bc0ff','#d5bef7','#96dde5','#e8e8ec']),
+  s('aero-mist-light', 'Nordic Mist Light',
+    '#fafbfd', '#1c2430', '#2155ad', '#d8e4f5',
+    ['#1c2430','#b83242','#236e42','#8a580c','#2155ad','#7142a8','#146b7a','#647084',
+     '#697589','#c83a4b','#2a7e4d','#9c6510','#2f63b8','#8351bd','#197d8e','#181e28']),
+  s('aero-obsidian-slate-dark', 'Obsidian Slate Dark',
+    '#15181e', '#dce1ea', '#7ea6f4', '#29354a',
+    ['#1b1f27','#ed94a0','#8dd19b','#e2bd7e','#7ea6f4','#c4a6f0','#79c9d4','#cbd2e0',
+     '#6b768a','#f4acb6','#a4e0b1','#eed098','#9abdfa','#d5bef7','#95dbe4','#e6ebf4']),
+  s('aero-warm-paper-light', 'Warm Paper Light',
+    '#fcfaf4', '#24211d', '#1e6278', '#d9e7eb',
+    ['#24211d','#af3029','#3c6e2f','#8c5d0b','#1e6278','#7d438a','#1e6e68','#6d675d',
+     '#7a7469','#c23830','#457d36','#9e690d','#2d768f','#8f4d9e','#248079','#1b1917']),
+  s('aero-ink-espresso-dark', 'Ink Espresso Dark',
+    '#181715', '#e5e0d5', '#6ab0c7', '#29373c',
+    ['#201e1b','#e88f88','#98c98a','#dfb976','#6ab0c7','#c4a2d4','#78c4b8','#cfc9bc',
+     '#7d776c','#f2a69f','#aed8a1','#ecd090','#86c4d8','#d6b8e3','#92d6cb','#ece7dc']),
+  s('aero-latte-soft-light', 'Latte Soft Light',
+    '#fafbfe', '#24283b', '#2e54bd', '#dce3f7',
+    ['#24283b','#c02446','#2e7234','#945b0d','#2e54bd','#7840b5','#146f78','#696f89',
+     '#717791','#d22b50','#36833d','#a86910','#3b67d6','#8a4ec9','#19818c','#222638']),
+  s('aero-macchiato-calm-dark', 'Macchiato Calm Dark',
+    '#181926', '#d9e0f5', '#8aadf4', '#2f3856',
+    ['#1e2030','#f094a8','#a0d99c','#edd096','#8aadf4','#c6a0f6','#8bd5ca','#c5cde6',
+     '#737c9c','#f6aebd','#b5e5b1','#f4deae','#a4c2f9','#d6b8fb','#a4e3d9','#e5eaf9']),
+  s('aero-sage-paper-light', 'Sage Paper Light',
+    '#fafcf9', '#1e2921', '#21634a', '#d5e8de',
+    ['#1e2921','#b2383e','#356d3b','#8a5b14','#2a6196','#7b478c','#216e66','#647367',
+     '#6b7a6f','#c44047','#3e7d45','#9d6918','#3371ab','#8e53a1','#278077','#1d261f']),
+  s('aero-pine-dusk-dark', 'Pine Dusk Dark',
+    '#1b211f', '#dde5dc', '#83c092', '#2f4137',
+    ['#222926','#e67e80','#a7c080','#dbbc7f','#7fbbb3','#d699b6','#83c092','#c5d1c6',
+     '#7a8a80','#f0989a','#bad196','#e8cf9b','#98ccc5','#e3b1c9','#9dd1aa','#e6eee5']),
   s('tokyo-night', 'Tokyo Night',
     '#1a1b26', '#a9b1d6', '#c0caf5', '#33467c',
     ['#15161e','#f7768e','#9ece6a','#e0af68','#7aa2f7','#bb9af7','#7dcfff','#a9b1d6',
@@ -206,6 +247,17 @@ for (const [name, label, background, foreground, selection, hues] of ORIGINAL_SC
 export function colorSchemeByName(name: string | null | undefined): ColorScheme | undefined {
   if (!name) return undefined;
   return COLOR_SCHEMES.find((s) => s.name === name);
+}
+
+/** Returns true when a terminal scheme has a light background (relative luminance > 0.35). */
+export function isLightColorScheme(scheme: Pick<ColorScheme, 'background'>): boolean {
+  const hex = scheme.background;
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return false;
+  const lum = [1, 3, 5]
+    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, i) => sum + c * ([0.2126, 0.7152, 0.0722][i] ?? 0), 0);
+  return lum > 0.35;
 }
 
 /** Convert to xterm theme shape (subset of ITheme). */

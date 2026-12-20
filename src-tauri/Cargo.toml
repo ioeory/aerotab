@@ -58,6 +58,7 @@ hmac = "=0.12.1"
 chrono = { version = "=0.4.44", default-features = false, features = ["clock"] }
 wasmi = { workspace = true }
 encoding_rs = "0.8"
+flate2 = "1"
 
 # Official MCP SDK, Streamable HTTP and authenticated TLS listener.
 rmcp = { version = "=0.8.5", features = ["base64", "macros", "server", "client", "transport-io", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }

@@ -42,7 +42,7 @@ dependencies = [
 
 [[package]]
 name = "aerotab-core"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "aerotab-shared",
  "alacritty_terminal",
@@ -55,6 +55,7 @@ dependencies = [
  "chacha20poly1305",
  "chrono",
  "encoding_rs",
+ "flate2",
  "futures",
  "git2",
  "hmac 0.12.1",
@@ -98,7 +99,7 @@ dependencies = [
 
 [[package]]
 name = "aerotab-remote"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "anyhow",
  "axum",
@@ -141,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "aerotab-shared"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "argon2",
  "async-trait",

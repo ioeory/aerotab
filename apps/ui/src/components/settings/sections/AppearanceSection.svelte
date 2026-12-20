@@ -8,7 +8,8 @@
 
   import { onMount, onDestroy } from 'svelte';
   import type { RpcClient } from '../../../lib/rpc';
-  import { applyTheme, BUILTIN_THEMES, UI_PALETTES } from '../../../lib/theme';
+  import { applyTheme, BUILTIN_THEMES, FEATURED_DARK_PALETTES, FEATURED_LIGHT_PALETTES, UI_PALETTES, type Theme } from '../../../lib/theme';
+  import { i18n } from '../../../lib/i18n.svelte';
   import { saveSettingsTransaction } from '../../../lib/settingsTransaction';
   import { settingsCoord } from '../../../lib/settingsStore.svelte';
   import { applyCustomCss, applyLigatures } from '../../../lib/customCss';
@@ -28,7 +29,30 @@
   let draft: ReturnType<typeof createAppearanceDraft> | null = null;
   const paletteIsDark = $derived(preferences.mode === 'system' ? systemDark : preferences.mode === 'dark');
   let paletteQuery = $state('');
-  const visiblePalettes = $derived(BUILTIN_THEMES.filter(p => isLightPalette(p) !== paletteIsDark && `${p.label} ${p.name}`.toLowerCase().includes(paletteQuery.trim().toLowerCase())));
+  function paletteLabel(theme: Theme): string {
+    const key = `settings.theme.${theme.name}`;
+    const localized = i18n.t(key);
+    return localized === key ? theme.label : localized;
+  }
+
+  const featuredOrder = $derived<readonly string[]>(paletteIsDark ? FEATURED_DARK_PALETTES : FEATURED_LIGHT_PALETTES);
+  const visiblePalettes = $derived(
+    BUILTIN_THEMES
+      .filter((p) => {
+        if (isLightPalette(p) === paletteIsDark) return false;
+        const q = paletteQuery.trim().toLowerCase();
+        if (!q) return true;
+        return `${paletteLabel(p)} ${p.label} ${p.name}`.toLowerCase().includes(q);
+      })
+      .sort((a, b) => {
+        const ia = featuredOrder.indexOf(a.name);
+        const ib = featuredOrder.indexOf(b.name);
+        if (ia !== -1 && ib !== -1) return ia - ib;
+        if (ia !== -1) return -1;
+        if (ib !== -1) return 1;
+        return 0;
+      }),
+  );
 
   function renderPreferences(value: AppearancePreferences) {
     renderedPreferences = { ...value };
@@ -194,7 +218,11 @@
     <div class="mode-switch" role="group" aria-label={text('settings.appearance.mode')}>
       {#each ['light', 'system', 'dark'] as mode}
         <button type="button" class:active={preferences.mode === mode} aria-pressed={preferences.mode === mode}
-          onclick={() => { preferences = { ...preferences, mode: mode as AppearancePreferences['mode'] }; markDirty(); }}>
+          onclick={() => {
+            preferences = { ...preferences, mode: mode as AppearancePreferences['mode'] };
+            draft?.preview(preferences);
+            markDirty();
+          }}>
           {text(`settings.appearance.${mode}`)}
         </button>
       {/each}
@@ -210,7 +238,7 @@
             <div class="mini-nav" style="background:{UI_PALETTES[theme.name]?.panel ?? theme.panel}; border-color:{UI_PALETTES[theme.name]?.border ?? theme.border}"></div>
             <div class="mini-content" style="color:{UI_PALETTES[theme.name]?.fg ?? theme.fg}"><strong style="color:{UI_PALETTES[theme.name]?.accent ?? theme.accent}">AeroTab</strong><span style="background:{UI_PALETTES[theme.name]?.panel2 ?? theme.panel2}">Host · SSH</span></div>
           </div>
-          <span>{theme.label}</span>
+          <span>{paletteLabel(theme)}</span>
         </button>
       {/each}
     </div>
@@ -287,7 +315,7 @@
   fieldset { border: 0; padding: 0; min-width: 0; }
   .mode-switch { display: flex; gap: 4px; padding: 4px; background: var(--color-panel-2); border: 1px solid var(--color-border); border-radius: 10px; }
   .mode-switch button { flex: 1; min-height: 44px; border-radius: 7px; }
-  .mode-switch button.active { background: var(--color-panel); color: var(--color-accent); box-shadow: inset 0 0 0 1px var(--color-accent); }
+  .mode-switch button.active { background: var(--color-panel); color: var(--color-accent-text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--color-accent-text); }
   .palette-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 12px; margin: 16px 0; }
   .font-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
   .preview-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 8px; }
@@ -303,8 +331,8 @@
     text-align: center;
   }
   .theme-card.selected {
-    border-color: var(--color-accent);
-    box-shadow: 0 0 0 1px var(--color-accent);
+    border-color: var(--color-accent-text);
+    box-shadow: 0 0 0 1px var(--color-accent-text);
   }
   .theme-strip {
     width: 100%;

@@ -63,10 +63,14 @@
   import type { RpcClient } from '../lib/rpc';
   import { b64decode, b64encode } from '../lib/rpc';
   import type { SessionMeta } from '../lib/types';
-  import { TOKYO_NIGHT, xtermPalette } from '../lib/theme';
-  import { resolveTerminalPaletteName } from '../lib/terminalPalettePreview';
+  import { BUILTIN_THEMES, TOKYO_NIGHT, themeMode, xtermPalette } from '../lib/theme';
+  import {
+    normalizeTerminalColorSchemePrefs,
+    resolveEffectiveTerminalPaletteName,
+  } from '../lib/terminalPalettePreview';
   import { colorSchemeByName, toXtermTheme } from '../lib/colorSchemes';
   import { normalizeAppearancePreferences, resolveAppearanceTheme } from '../lib/appearancePreferences';
+  import { getWindowSettings } from '../lib/windowSettings';
   import { applyLigatures } from '../lib/customCss';
   import { tabs } from '../lib/tabs.svelte';
   import { terminalPollIntervalMs } from '../lib/terminalPoll';
@@ -102,7 +106,7 @@
   } from '../lib/terminalInputMac';
   import { focusTerminalAuto, focusTerminalIfAllowed, shouldAutoFocusTerminal } from '../lib/modalFocus';
   import { scheduleTerminalFit } from '../lib/terminalFit';
-  import { getTerminalSettings, invalidateTerminalSettingsCache } from '../lib/terminalSettingsCache';
+  import { getTerminalSettings, invalidateTerminalSettingsCacheForRev } from '../lib/terminalSettingsCache';
   import { createTerminalSettingsReload } from '../lib/terminalRendererSwitch';
   import { spawnDetachedNativeTerminal } from '../lib/nativeTerminal';
   import {
@@ -175,6 +179,8 @@
   let nativeCtl: NativeTerminalController | null = $state(null);
   let nativeView: NativeTerminalView | null = $state(null);
   let nativeTheme: NativeThemeColors | undefined = $state(undefined);
+  let terminalSurfaceBg: string | undefined = $state(undefined);
+  let translucentMode = $state(isTranslucent());
   let nativeFontFamily = $state('JetBrains Mono, Menlo, monospace');
   let nativeFontSize = $state(15);
   let nativeFontWeight = $state(400);
@@ -551,13 +557,45 @@
     return typeof document !== 'undefined' && document.body.dataset.translucent === 'true';
   }
 
-  function paletteFromCfg(cfg: { theme: typeof TOKYO_NIGHT; colorSchemeName: string }) {
-    const cs = colorSchemeByName(resolveTerminalPaletteName(cfg.colorSchemeName));
+  function hexWithAlpha(hex: string, alpha01: number): string {
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+    const clamped = Math.max(0.4, Math.min(1, alpha01));
+    const byte = Math.round(clamped * 255).toString(16).padStart(2, '0');
+    return `${hex}${byte}`;
+  }
+
+  function transparentOf(hex: string): string {
+    // Preserve RGB channels so Palette keeps the real background color for
+    // reverse video and cursor accents while painting zero canvas background.
+    return /^#[0-9a-f]{6}$/i.test(hex) ? `${hex}00` : 'transparent';
+  }
+
+  function paletteFromCfg(cfg: {
+    theme: typeof TOKYO_NIGHT;
+    uiMode: 'light' | 'dark';
+    colorSchemeName: string;
+    colorSchemePrefs: ReturnType<typeof normalizeTerminalColorSchemePrefs>;
+  }): { nativeTheme: NativeThemeColors; xtermTheme: NativeThemeColors; surfaceBg: string | undefined } {
+    const schemeName = resolveEffectiveTerminalPaletteName({
+      uiMode: cfg.uiMode,
+      persistedScheme: cfg.colorSchemeName,
+      prefs: cfg.colorSchemePrefs,
+    });
+    const cs = colorSchemeByName(schemeName);
     const theme = cs ? toXtermTheme(cs) : xtermPalette(cfg.theme);
     if (isTranslucent()) {
-      return { ...theme, background: 'transparent' };
+      const opacity = Math.max(40, Math.min(100, getWindowSettings().opacity ?? 100)) / 100;
+      const baseBg = theme.background ?? '#161618';
+      const alphaBg = hexWithAlpha(baseBg, opacity);
+      return {
+        // Both Native and xterm keep their own background transparent so
+        // .terminal-host paints one edge-to-edge alpha layer with no rim gaps.
+        nativeTheme: { ...theme, background: transparentOf(baseBg) },
+        xtermTheme: { ...theme, background: 'transparent' },
+        surfaceBg: alphaBg,
+      };
     }
-    return theme;
+    return { nativeTheme: theme, xtermTheme: theme, surfaceBg: theme.background };
   }
 
   async function loadTermSettingsFresh() {
@@ -567,6 +605,7 @@
       scrollback: 2000,
       cursorBlink: true,
       theme: TOKYO_NIGHT,
+      uiMode: 'dark' as 'light' | 'dark',
       // appearance group
       ligatures: false,
       fontWeight: 400 as number,
@@ -580,18 +619,39 @@
       altIsMeta: false,
       scrollOnInput: true,
       wordSeparator: ' ()[]{}\'",;:',
-      // M4 — palette override
+      // M4 — palette override & auto-switch prefs
       colorSchemeName: '' as string,
+      colorSchemePrefs: normalizeTerminalColorSchemePrefs(null),
       experimentalTransferDetection: false,
+      // behavior & interaction toggles (applied per-pane so cache hits stay in sync)
+      bellMode: 'off' as 'off' | 'visual' | 'audible',
+      linkModifier: 'none' as 'none' | 'ctrl' | 'alt' | 'meta',
+      copyWithFormatting: false,
+      bracketedPaste: true,
+      pasteMultilineWarn: true,
+      pasteFlattenNewlines: false,
+      pasteTrimWhitespace: false,
+      copyOnSelect: false,
+      rightClickAction: 'menu' as 'menu' | 'paste' | 'select-word',
+      rmbPaste: false,
+      middleClickPaste: false,
     };
     try {
-      const f = await rpc.call<{ value: unknown }>('settings.get', { key: 'font' });
+      const [f, t, th, ui, cs, csp, beh, ap] = await Promise.all([
+        rpc.call<{ value: unknown }>('settings.get', { key: 'font' }),
+        rpc.call<{ value: unknown }>('settings.get', { key: 'terminal' }),
+        rpc.call<{ value: unknown }>('settings.get', { key: 'theme' }),
+        rpc.call<{ value: unknown }>('settings.get', { key: 'uiAppearance' }),
+        rpc.call<{ value: unknown }>('settings.get', { key: 'terminalColorScheme' }),
+        rpc.call<{ value: unknown }>('settings.get', { key: 'terminalColorSchemePrefs' }),
+        rpc.call<{ value: unknown }>('settings.get', { key: 'behavior' }),
+        rpc.call<{ value: unknown }>('settings.get', { key: 'appearance' }),
+      ]);
       if (f.value && typeof f.value === 'object') {
         const v = f.value as Record<string, unknown>;
         if (typeof v.family === 'string') out.fontFamily = v.family;
         if (typeof v.size === 'number') out.fontSize = v.size;
       }
-      const t = await rpc.call<{ value: unknown }>('settings.get', { key: 'terminal' });
       if (t.value && typeof t.value === 'object') {
         const v = t.value as Record<string, unknown>;
         if (typeof v.scrollback === 'number') out.scrollback = v.scrollback;
@@ -602,38 +662,42 @@
         if (typeof v.altIsMeta === 'boolean') out.altIsMeta = v.altIsMeta;
         if (typeof v.scrollOnInput === 'boolean') out.scrollOnInput = v.scrollOnInput;
         if (typeof v.wordSeparator === 'string') out.wordSeparator = v.wordSeparator;
-        if (v.bell === 'off' || v.bell === 'visual' || v.bell === 'audible') bellMode = v.bell;
+        if (v.bell === 'off' || v.bell === 'visual' || v.bell === 'audible') out.bellMode = v.bell;
         if (v.linkModifier === 'none' || v.linkModifier === 'ctrl'
-            || v.linkModifier === 'alt' || v.linkModifier === 'meta') linkModifier = v.linkModifier;
-        if (typeof v.copyWithFormatting === 'boolean') copyWithFormatting = v.copyWithFormatting;
-        if (typeof v.bracketedPaste === 'boolean') bracketedPaste = v.bracketedPaste;
-        if (typeof v.pasteMultilineWarn === 'boolean') pasteMultilineWarn = v.pasteMultilineWarn;
-        if (typeof v.pasteFlattenNewlines === 'boolean') pasteFlattenNewlines = v.pasteFlattenNewlines;
-        if (typeof v.pasteTrimWhitespace === 'boolean') pasteTrimWhitespace = v.pasteTrimWhitespace;
+            || v.linkModifier === 'alt' || v.linkModifier === 'meta') out.linkModifier = v.linkModifier;
+        if (typeof v.copyWithFormatting === 'boolean') out.copyWithFormatting = v.copyWithFormatting;
+        if (typeof v.bracketedPaste === 'boolean') out.bracketedPaste = v.bracketedPaste;
+        if (typeof v.pasteMultilineWarn === 'boolean') out.pasteMultilineWarn = v.pasteMultilineWarn;
+        if (typeof v.pasteFlattenNewlines === 'boolean') out.pasteFlattenNewlines = v.pasteFlattenNewlines;
+        if (typeof v.pasteTrimWhitespace === 'boolean') out.pasteTrimWhitespace = v.pasteTrimWhitespace;
         if (typeof v.experimentalTransferDetection === 'boolean') {
           out.experimentalTransferDetection = v.experimentalTransferDetection;
         }
       }
-      const th = await rpc.call<{ value: unknown }>('settings.get', { key: 'theme' });
-      const ui = await rpc.call<{ value: unknown }>('settings.get', { key: 'uiAppearance' });
       out.theme = resolveAppearanceTheme(normalizeAppearancePreferences(ui.value, th.value), window.matchMedia('(prefers-color-scheme: dark)').matches);
-      const cs = await rpc.call<{ value: unknown }>('settings.get', { key: 'terminalColorScheme' });
+      if (typeof document !== 'undefined') {
+        const liveTheme = BUILTIN_THEMES.find((t) => t.name === document.documentElement.dataset.theme);
+        if (liveTheme) out.theme = liveTheme;
+        const liveMode = document.documentElement.dataset.themeMode;
+        out.uiMode = liveMode === 'light' || liveMode === 'dark' ? liveMode : themeMode(out.theme);
+      } else {
+        out.uiMode = themeMode(out.theme);
+      }
       if (typeof cs.value === 'string') out.colorSchemeName = cs.value;
-      const beh = await rpc.call<{ value: unknown }>('settings.get', { key: 'behavior' });
+      out.colorSchemePrefs = normalizeTerminalColorSchemePrefs(csp.value, out.colorSchemeName);
       if (beh.value && typeof beh.value === 'object') {
         const v = beh.value as Record<string, unknown>;
-        if (typeof v.copyOnSelect === 'boolean') copyOnSelect = v.copyOnSelect;
+        if (typeof v.copyOnSelect === 'boolean') out.copyOnSelect = v.copyOnSelect;
         if (v.rightClickAction === 'menu' || v.rightClickAction === 'paste'
             || v.rightClickAction === 'select-word') {
-          rightClickAction = v.rightClickAction;
-          rmbPaste = rightClickAction === 'paste';
+          out.rightClickAction = v.rightClickAction;
+          out.rmbPaste = out.rightClickAction === 'paste';
         } else if (typeof v.rmbPaste === 'boolean') {
-          rmbPaste = v.rmbPaste;
-          rightClickAction = v.rmbPaste ? 'paste' : 'menu';
+          out.rmbPaste = v.rmbPaste;
+          out.rightClickAction = v.rmbPaste ? 'paste' : 'menu';
         }
-        if (typeof v.middleClickPaste === 'boolean') middleClickPaste = v.middleClickPaste;
+        if (typeof v.middleClickPaste === 'boolean') out.middleClickPaste = v.middleClickPaste;
       }
-      const ap = await rpc.call<{ value: unknown }>('settings.get', { key: 'appearance' });
       if (ap.value && typeof ap.value === 'object') {
         const v = ap.value as Record<string, unknown>;
         if (typeof v.ligatures === 'boolean') out.ligatures = v.ligatures;
@@ -665,8 +729,28 @@
     return out;
   }
 
+  type TermCfg = Awaited<ReturnType<typeof loadTermSettingsFresh>>;
+  let lastTermCfg: TermCfg | null = null;
+
+  function applyBehaviorCfg(cfg: TermCfg) {
+    bellMode = cfg.bellMode;
+    linkModifier = cfg.linkModifier;
+    copyWithFormatting = cfg.copyWithFormatting;
+    bracketedPaste = cfg.bracketedPaste;
+    pasteMultilineWarn = cfg.pasteMultilineWarn;
+    pasteFlattenNewlines = cfg.pasteFlattenNewlines;
+    pasteTrimWhitespace = cfg.pasteTrimWhitespace;
+    copyOnSelect = cfg.copyOnSelect;
+    rightClickAction = cfg.rightClickAction;
+    rmbPaste = cfg.rmbPaste;
+    middleClickPaste = cfg.middleClickPaste;
+  }
+
   async function loadTermSettings() {
-    return getTerminalSettings(() => loadTermSettingsFresh());
+    const cfg = await getTerminalSettings(() => loadTermSettingsFresh());
+    lastTermCfg = cfg;
+    applyBehaviorCfg(cfg);
+    return cfg;
   }
 
   function applyTransferDetectionFromCfg(enabled: boolean) {
@@ -1031,12 +1115,36 @@
     nativeLigatures = cfg.ligatures;
     nativeTransferDetect = cfg.experimentalTransferDetection;
     scrollOnInput = cfg.scrollOnInput;
-    nativeTheme = paletteFromCfg(cfg) as NativeThemeColors;
+    translucentMode = isTranslucent();
+    const resolved = paletteFromCfg(cfg);
+    nativeTheme = resolved.nativeTheme;
+    terminalSurfaceBg = resolved.surfaceBg;
   }
 
   function bindSharedTerminalListeners(opts: { xtermSettingsGate?: boolean } = {}) {
-    const settingsListener = () => {
-      invalidateTerminalSettingsCache();
+    const settingsListener = (ev?: Event) => {
+      const detail = ev instanceof CustomEvent ? ev.detail : undefined;
+      translucentMode = isTranslucent();
+      if (detail === 'window' && lastTermCfg) {
+        if (useNative) {
+          const resolved = paletteFromCfg(lastTermCfg);
+          nativeTheme = resolved.nativeTheme;
+          terminalSurfaceBg = resolved.surfaceBg;
+          nativeCtl?.setTranslucent(translucentMode);
+          if (nativeTheme) nativeCtl?.setTheme(nativeTheme);
+          return;
+        }
+        if (term) {
+          const resolved = paletteFromCfg(lastTermCfg);
+          terminalSurfaceBg = resolved.surfaceBg;
+          term.options.theme = resolved.xtermTheme;
+          term.options.allowTransparency = translucentMode;
+          if (!(translucentMode && (lastTermCfg.renderer === 'canvas' || lastTermCfg.renderer === 'webgl'))) {
+            try { term.refresh(0, term.rows - 1); } catch { /* renderer not ready */ }
+            return;
+          }
+        }
+      }
       if (opts.xtermSettingsGate && !term && !useNative) return;
       void reloadSettingsLive();
     };
@@ -1084,6 +1192,7 @@
     };
     const appearanceMedia = window.matchMedia('(prefers-color-scheme: dark)');
     appearanceMedia.addEventListener('change', settingsListener);
+    document.addEventListener('aerotab:appearance-changed', settingsListener);
     document.addEventListener('aerotab:terminal-palette-preview', settingsListener);
     document.addEventListener('aerotab:settings-changed', settingsListener);
     document.addEventListener('aerotab:search', searchListener);
@@ -1095,6 +1204,7 @@
     document.addEventListener('aerotab:fit-pane', fitListener);
     return () => {
       appearanceMedia.removeEventListener('change', settingsListener);
+      document.removeEventListener('aerotab:appearance-changed', settingsListener);
       document.removeEventListener('aerotab:terminal-palette-preview', settingsListener);
       document.removeEventListener('aerotab:settings-changed', settingsListener);
       document.removeEventListener('aerotab:search', searchListener);
@@ -1124,12 +1234,15 @@
       import('@xterm/addon-search'),
     ]);
     if (destroyed || !host) return;
+    translucentMode = isTranslucent();
+    const resolvedPalette = paletteFromCfg(cfg);
+    terminalSurfaceBg = resolvedPalette.surfaceBg;
     term = new Terminal({
       fontFamily: cfg.fontFamily,
       fontSize: cfg.fontSize + sessionFontDelta,
       fontWeight: cfg.fontWeight,
       fontWeightBold: cfg.fontWeightBold,
-      theme: paletteFromCfg(cfg),
+      theme: resolvedPalette.xtermTheme,
       cursorBlink: cfg.cursorBlink,
       cursorStyle: cfg.cursorStyle,
       scrollback: cfg.scrollback,
@@ -1139,7 +1252,7 @@
       scrollOnUserInput: (scrollOnInput = cfg.scrollOnInput),
       wordSeparator: cfg.wordSeparator,
       allowProposedApi: true,
-      allowTransparency: isTranslucent(),
+      allowTransparency: translucentMode,
     });
     applyLigatures(cfg.ligatures);
     fit = new FitAddon();
@@ -1488,6 +1601,7 @@
     }
     if (useNative) {
       applyNativeCfg(cfg);
+      nativeCtl?.setTranslucent(translucentMode);
       nativeCtl?.setFont({
         family: nativeFontFamily,
         size: nativeFontSize,
@@ -1505,7 +1619,10 @@
     term.options.fontSize = cfg.fontSize + sessionFontDelta;
     term.options.fontWeight = cfg.fontWeight;
     term.options.fontWeightBold = cfg.fontWeightBold;
-    term.options.theme = paletteFromCfg(cfg);
+    translucentMode = isTranslucent();
+    const resolvedPalette = paletteFromCfg(cfg);
+    terminalSurfaceBg = resolvedPalette.surfaceBg;
+    term.options.theme = resolvedPalette.xtermTheme;
     term.options.cursorBlink = cfg.cursorBlink;
     term.options.cursorStyle = cfg.cursorStyle;
     term.options.scrollback = cfg.scrollback;
@@ -1515,7 +1632,7 @@
     scrollOnInput = cfg.scrollOnInput;
     term.options.scrollOnUserInput = cfg.scrollOnInput;
     term.options.wordSeparator = cfg.wordSeparator;
-    term.options.allowTransparency = isTranslucent();
+    term.options.allowTransparency = translucentMode;
     applyTransferDetectionFromCfg(cfg.experimentalTransferDetection);
     await configureTransferFilter(cfg.experimentalTransferDetection);
     await applyRenderer(cfg.renderer);
@@ -1530,6 +1647,7 @@
 
   $effect(() => {
     void settingsRev;
+    invalidateTerminalSettingsCacheForRev(settingsRev);
     if (useNative) {
       void reloadSettingsLive();
       return;
@@ -1911,6 +2029,8 @@
     ctl.setLinkModifier(linkModifier);
     ctl.setCopyOnSelect(copyOnSelect);
     ctl.setTransferDetect(nativeTransferDetect);
+    ctl.setTranslucent(translucentMode);
+    if (nativeTheme) ctl.setTheme(nativeTheme);
     cleanupFileDrag?.();
     if (nativeHost) {
       cleanupFileDrag = installTerminalFileDrag(nativeHost, {
@@ -1949,8 +2069,8 @@
     bind:this={nativeHost}
     role="application"
     data-aerotab-context-menu=""
-    class="terminal-surface terminal-host h-full w-full min-h-0 min-w-0 relative overflow-hidden
-           {active ? '' : 'opacity-[0.92]'}"
+    class="terminal-surface terminal-host h-full w-full min-h-0 min-w-0 relative overflow-hidden"
+    style:background={terminalSurfaceBg}
     oncontextmenu={onContextMenu}
     onpointerup={onPointerUp}
     ondragover={onTransferDragOver}
@@ -1974,7 +2094,7 @@
       altIsMeta={nativeAltIsMeta}
       ligatures={nativeLigatures}
       theme={nativeTheme}
-      translucent={isTranslucent()}
+      translucent={translucentMode}
       transferDetect={nativeTransferDetect}
       linkModifier={linkModifier}
       copyOnSelect={copyOnSelect}
@@ -1996,8 +2116,8 @@
       bind:this={host}
       role="application"
       data-aerotab-context-menu=""
-      class="terminal-surface terminal-host h-full w-full min-h-0 min-w-0 relative overflow-hidden
-             {active ? '' : 'opacity-[0.92]'}"
+      class="terminal-surface terminal-host h-full w-full min-h-0 min-w-0 relative overflow-hidden"
+      style:background={terminalSurfaceBg}
       oncontextmenu={onContextMenu}
       onpointerdown={() => { if (!active) onActivate?.(); }}
       onpointerup={onPointerUp}

@@ -44,8 +44,8 @@
   nav { padding: 16px 10px; overflow: auto; min-width: 0; border-right: 1px solid var(--color-border-soft); }
   button { width: 100%; min-height: 42px; display: flex; align-items: center; gap: 9px; text-align: left; color: var(--color-fg); background: transparent; padding: 8px 10px; border-radius: 6px; font-size: 14px; line-height: 1.5; cursor: pointer; }
   button:hover, button.chosen { background: var(--color-panel-2); }
-  button.chosen { color: var(--color-accent); }
-  button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+  button.chosen { color: var(--color-accent-text); }
+  button:focus-visible { outline: 2px solid var(--color-accent-text); outline-offset: -2px; }
   span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
   small { font-size: 12px; color: var(--color-fg-muted); }
   h3 { margin: 24px 10px 8px; font-size: 14px; font-weight: 600; }

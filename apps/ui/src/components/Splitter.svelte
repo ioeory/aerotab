@@ -14,5 +14,5 @@
  onpointerdown={event=>{cancel?.();onStart();cancel=pointerResize(event,{axis,value,min,max,sign:sign*unitsPerPixel,scale:scale(event),preview:onChange,end:next=>commit(next)});}}
  onkeydown={event=>{const next=keyboardResize(event.key,value,min,max,axis,event.shiftKey);if(next!==null){event.preventDefault();onChange(next);commit(next);}}}></div>
 <style>
-.splitter{position:relative;flex:0 0 5px;align-self:stretch;cursor:col-resize;touch-action:none;user-select:none;background:var(--color-border-soft);z-index:21;pointer-events:auto}.splitter.vertical{cursor:row-resize}.splitter:hover,.splitter:focus-visible{background:var(--color-accent);outline:2px solid var(--color-accent);outline-offset:-2px}.splitter:before{content:'';position:absolute;inset:0 -3px}.splitter.vertical:before{inset:-3px 0}
+.splitter{position:relative;flex:0 0 1px;align-self:stretch;cursor:col-resize;touch-action:none;user-select:none;background:var(--color-border-soft);z-index:21;pointer-events:auto;transition:background-color var(--duration-fast) ease}.splitter.vertical{cursor:row-resize}.splitter:hover,.splitter:focus-visible{background:var(--color-accent-text);outline:none;box-shadow:0 0 0 1px var(--color-accent-text)}.splitter:before{content:'';position:absolute;inset:0 -4px}.splitter.vertical:before{inset:-4px 0}
 </style>

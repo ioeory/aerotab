@@ -1383,7 +1383,7 @@
       onclick={openLocal}
       class="list-item w-full text-[14px] text-left"
     >
-      <TerminalIcon size={14} class="text-[var(--color-accent)]" />
+      <TerminalIcon size={14} class="text-[var(--color-accent-text)]" />
       <span class="flex-1">{i18n.t('sidebar.newLocalShell')}</span>
       <Plus size={12} class="text-[var(--color-fg-muted)]" />
     </button>
@@ -1392,7 +1392,7 @@
       onclick={() => openProfileModal()}
       class="list-item w-full text-[14px] text-left"
     >
-      <Server size={14} class="text-[var(--color-accent)]" />
+      <Server size={14} class="text-[var(--color-accent-text)]" />
       <span class="flex-1">{i18n.t('sidebar.newSshProfile')}</span>
       <Plus size={12} class="text-[var(--color-fg-muted)]" />
     </button>
@@ -1401,7 +1401,7 @@
       onclick={openSerialModal}
       class="list-item w-full text-[14px] text-left"
     >
-      <Usb size={14} class="text-[var(--color-accent)]" />
+      <Usb size={14} class="text-[var(--color-accent-text)]" />
       <span class="flex-1">{i18n.t('sidebar.newSerialConnection')}</span>
       <Plus size={12} class="text-[var(--color-fg-muted)]" />
     </button>
@@ -1435,7 +1435,7 @@
       <div class="shell-section-title flex-1 min-w-0">{i18n.t('sidebar.sshProfiles')}</div>
       <button
         type="button"
-        class="btn-ghost p-1 shrink-0 text-[var(--color-fg-muted)] hover:text-[var(--color-accent)]"
+        class="btn-ghost p-1 shrink-0 text-[var(--color-fg-muted)] hover:text-[var(--color-accent-text)]"
         title={i18n.t('sidebar.createGroup')}
         aria-label={i18n.t('sidebar.createGroup')}
         onclick={() => menuCreateGroup(variant === 'workspace' ? catalog.group : null)}
@@ -1444,7 +1444,7 @@
       </button>
       <button
         type="button"
-        class="btn-ghost p-1 shrink-0 text-[var(--color-fg-muted)] hover:text-[var(--color-accent)]"
+        class="btn-ghost p-1 shrink-0 text-[var(--color-fg-muted)] hover:text-[var(--color-accent-text)]"
         title={i18n.t('sidebar.refreshProfiles')}
         aria-label={i18n.t('sidebar.refreshProfiles')}
         disabled={profilesRefreshing}

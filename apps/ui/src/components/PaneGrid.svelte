@@ -99,11 +99,15 @@
       if (style.display === 'none') continue;
       const r = slot.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) continue;
+      const left = Math.round((r.left - gridRect.left) / scaleX);
+      const top = Math.round((r.top - gridRect.top) / scaleY);
+      const right = Math.round((r.right - gridRect.left) / scaleX);
+      const bottom = Math.round((r.bottom - gridRect.top) / scaleY);
       next[pane.id] = {
-        left: (r.left - gridRect.left) / scaleX,
-        top: (r.top - gridRect.top) / scaleY,
-        width: r.width / scaleX,
-        height: r.height / scaleY,
+        left,
+        top,
+        width: Math.max(1, right - left),
+        height: Math.max(1, bottom - top),
       };
     }
     paneBox = next;
@@ -199,8 +203,7 @@
     <!-- Keep mounted while maximized-away so VT/xterm are not remounted (same as layoutVisible). -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions (focus-only mousedown guard; terminal descendants own keyboard input) -->
     <div
-      class="group absolute z-0 flex flex-col min-w-0 min-h-0 overflow-hidden bg-[var(--color-bg)]
-             {focused && !hidden ? 'outline outline-1 outline-[var(--color-accent)] -outline-offset-1' : ''}"
+      class="group absolute z-0 flex flex-col min-w-0 min-h-0 overflow-hidden bg-[var(--color-bg)]"
       style={box && !hidden
         ? `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px;`
         : 'display: none;'}
@@ -224,7 +227,8 @@
       }}
     >
         {#if tab.panes.length > 1}
-          <div class="flex h-6 shrink-0 items-center gap-1 border-b border-[var(--color-border-soft)] bg-[var(--color-panel)]">
+          <div class="flex h-6 shrink-0 items-center gap-1 border-b border-[var(--color-border-soft)] bg-[var(--color-panel)]
+                      {focused && !hidden ? 'text-[var(--color-fg)] shadow-[inset_0_2px_0_var(--color-accent-text)]' : 'text-[var(--color-fg-muted)]'}">
           <div
             role="button"
             tabindex="-1"
@@ -266,7 +270,7 @@
         {/if}
         <div class="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         {#if pane.connection}
-          <div class="h-full flex flex-col items-center justify-center gap-3 p-6 text-center" role="status">
+          <div class="h-full flex flex-col items-center justify-center gap-3 p-6 text-center bg-[var(--color-bg)]" role="status">
             <div class="font-medium">{pane.title}</div>
             <div class="text-[var(--color-fg-muted)]">{i18n.t(pane.connection.status === 'connecting' ? 'terminal.connecting' : 'terminal.connectionFailed')}</div>
             {#if pane.connection.error}<p class="text-[var(--color-danger)] text-sm break-all max-w-lg">{pane.connection.error.replace(/^VAULT_LOCKED:\s*/, '')}</p>{/if}
@@ -324,8 +328,8 @@
         {/if}
         </div>
         {#if dragHit?.kind === 'pane' && dragHit.paneId === pane.id && !hidden}
-          <div class="absolute inset-0 z-20 pointer-events-none border-2 border-[var(--color-accent)] bg-[var(--color-accent)]/10">
-            <div class="absolute bg-[var(--color-accent)]/25" style={dropBandStyle(dragHit.side)}></div>
+          <div class="absolute inset-0 z-20 pointer-events-none border-2 border-[var(--color-accent-text)] bg-[var(--color-accent-text)]/10">
+            <div class="absolute bg-[var(--color-accent-text)]/25" style={dropBandStyle(dragHit.side)}></div>
           </div>
         {/if}
     </div>

@@ -310,6 +310,10 @@
   });
 
   $effect(() => {
+    controller?.setTranslucent(translucent);
+  });
+
+  $effect(() => {
     controller?.setFont({
       family: fontFamily,
       size: fontSize,

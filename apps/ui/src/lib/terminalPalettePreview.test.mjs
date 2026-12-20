@@ -26,3 +26,39 @@ test('window preview overrides terminal settings only until cleared', async () =
   api.setTerminalPalettePreview('aero-cove'); assert.equal(api.resolveTerminalPaletteName('original'), 'aero-cove');
   api.setTerminalPalettePreview(null); assert.equal(api.resolveTerminalPaletteName('original'), 'original');
 });
+
+test('auto-switch resolves light/dark slots, preserves fixed override, and rolls back preview on cancel', async () => {
+  const api = await import('./terminalPalettePreview.ts');
+  const prefs = api.normalizeTerminalColorSchemePrefs({
+    autoSwitchByMode: true,
+    lightScheme: 'catppuccin-latte',
+    darkScheme: 'tokyo-night',
+  });
+  assert.equal(api.resolveEffectiveTerminalPaletteName({ uiMode: 'light', persistedScheme: 'dracula', prefs }), 'catppuccin-latte');
+  assert.equal(api.resolveEffectiveTerminalPaletteName({ uiMode: 'dark', persistedScheme: 'dracula', prefs }), 'tokyo-night');
+
+  const emptySlot = api.normalizeTerminalColorSchemePrefs({ autoSwitchByMode: true, lightScheme: '', darkScheme: 'nord' });
+  assert.equal(api.resolveEffectiveTerminalPaletteName({ uiMode: 'light', persistedScheme: 'dracula', prefs: emptySlot }), '');
+  assert.equal(api.resolveEffectiveTerminalPaletteName({ uiMode: 'dark', persistedScheme: 'dracula', prefs: emptySlot }), 'nord');
+
+  const fixed = api.normalizeTerminalColorSchemePrefs({ autoSwitchByMode: false, lightScheme: 'one-light', darkScheme: 'nord' });
+  assert.equal(api.resolveEffectiveTerminalPaletteName({ uiMode: 'light', persistedScheme: 'dracula', prefs: fixed }), 'dracula');
+  assert.equal(api.resolveEffectiveTerminalPaletteName({ uiMode: 'dark', persistedScheme: 'dracula', prefs: fixed }), 'dracula');
+
+  let persisted = { scheme: 'dracula', prefs: fixed };
+  const draft = api.createTerminalPalettePrefsDraft(persisted, {
+    render: api.setTerminalPaletteCombinedPreview,
+    persist: async (value) => { persisted = value; },
+  });
+  draft.preview({ scheme: 'dracula', prefs });
+  assert.equal(api.resolveEffectiveTerminalPaletteName({ uiMode: 'light', persistedScheme: persisted.scheme, prefs: persisted.prefs }), 'catppuccin-latte');
+  assert.equal(api.resolveEffectiveTerminalPaletteName({ uiMode: 'dark', persistedScheme: persisted.scheme, prefs: persisted.prefs }), 'tokyo-night');
+  draft.cancel();
+  assert.equal(api.resolveEffectiveTerminalPaletteName({ uiMode: 'light', persistedScheme: persisted.scheme, prefs: persisted.prefs }), 'dracula');
+
+  draft.preview({ scheme: 'solarized-light', prefs: fixed });
+  assert.equal(api.resolveEffectiveTerminalPaletteName({ uiMode: 'dark', persistedScheme: persisted.scheme, prefs: persisted.prefs }), 'solarized-light');
+  await draft.apply();
+  assert.equal(persisted.scheme, 'solarized-light');
+  assert.equal(api.resolveEffectiveTerminalPaletteName({ uiMode: 'dark', persistedScheme: persisted.scheme, prefs: persisted.prefs }), 'solarized-light');
+});

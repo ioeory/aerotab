@@ -16,6 +16,11 @@ export default defineConfig({
       '/ws': { target: webTarget, ws: true, changeOrigin: false },
     },
   },
-  build: { target: 'es2022', sourcemap: true, outDir: 'dist', emptyOutDir: true },
+  build: {
+    target: 'es2022',
+    sourcemap: process.env.AEROTAB_SOURCEMAP === '1',
+    outDir: 'dist',
+    emptyOutDir: true,
+  },
   plugins: [svelte(), tailwindcss()],
 });

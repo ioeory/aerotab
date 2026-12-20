@@ -20,7 +20,7 @@
 <style>
   nav { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: 4px; font-size: 14px; line-height: 1.5; }
   button { background: transparent; color: var(--color-fg-muted); border-radius: 4px; min-height: 36px; padding: 4px 6px; overflow-wrap: anywhere; text-align: left; cursor: pointer; }
-  button:hover { color: var(--color-accent); background: var(--color-panel-2); }
+  button:hover { color: var(--color-accent-text); background: var(--color-panel-2); }
   [aria-current='page'] { color: var(--color-fg); font-weight: 500; }
-  button:focus-visible { outline: 2px solid var(--color-accent); }
+  button:focus-visible { outline: 2px solid var(--color-accent-text); }
 </style>

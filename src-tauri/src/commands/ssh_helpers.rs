@@ -98,6 +98,27 @@ pub(super) async fn load_ssh_x11_options(st: &AppState) -> X11ForwardOptions {
     }
 }
 
+pub(super) async fn load_terminal_prompt_config(
+    st: &AppState,
+) -> (
+    ssh::prompt::TerminalPromptConfig,
+    Option<std::path::PathBuf>,
+) {
+    let cache_dir = st.data_dir.lock().await.clone();
+    let Ok(store) = require_settings(st).await else {
+        return (ssh::prompt::TerminalPromptConfig::default(), cache_dir);
+    };
+    let Ok(Some(value)) = store.get("terminal") else {
+        return (ssh::prompt::TerminalPromptConfig::default(), cache_dir);
+    };
+    let cfg = value
+        .get("prompt")
+        .cloned()
+        .and_then(|p| serde_json::from_value(p).ok())
+        .unwrap_or_default();
+    (cfg, cache_dir)
+}
+
 pub(super) fn parse_oauth_provider(raw: &str) -> Result<OAuthProvider, RpcError> {
     match raw.to_ascii_lowercase().as_str() {
         "github" => Ok(OAuthProvider::Github),

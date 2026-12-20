@@ -103,7 +103,7 @@
     runProfileSidebarAction,
     type ProfileSidebarActionKey,
   } from './lib/profileSidebarShortcuts';
-  import { FolderOpen, LogOut, PanelLeftClose, PanelLeftOpen, PanelRightOpen, RefreshCw, X } from '@lucide/svelte';
+  import { FolderOpen, LogOut, PanelLeftClose, PanelLeftOpen, PanelRightOpen, RefreshCw, SlidersHorizontal, X } from '@lucide/svelte';
   import logoUrl from './assets/logo.png';
   import WebAuthGate from './components/WebAuthGate.svelte';
   import {
@@ -206,6 +206,67 @@
   });
   let sessionPanelVisible = $state({ notes: false, system: false });
   let aiVisible = $state(false);
+  let opacityPopoverOpen = $state(false);
+  let quickOpacity = $state(100);
+  let launchedOpaque = $state(true);
+  let opacityPopoverRef: HTMLDivElement | null = $state(null);
+
+  function syncQuickOpacity() {
+    const cur = getWindowSettings().opacity;
+    if (typeof cur === 'number' && Number.isFinite(cur)) {
+      quickOpacity = Math.round(Math.max(40, Math.min(100, cur)));
+    }
+  }
+
+  function previewQuickOpacity(value: number) {
+    const clamped = Math.round(Math.max(40, Math.min(100, value)));
+    quickOpacity = clamped;
+    applyWindowSettings({ ...getWindowSettings(), opacity: clamped });
+  }
+
+  async function commitQuickOpacity(value: number) {
+    const clamped = Math.round(Math.max(40, Math.min(100, value)));
+    quickOpacity = clamped;
+    applyWindowSettings({ ...getWindowSettings(), opacity: clamped });
+    try {
+      const r = await rpc.call<{ value: unknown }>('settings.get', { key: 'window' });
+      const base = r.value && typeof r.value === 'object' ? { ...(r.value as Record<string, unknown>) } : {};
+      const next = { ...base, opacity: clamped };
+      await rpc.call('settings.set', { key: 'window', value: next });
+      applyWindowSettings(next, { replace: true });
+      settingsCoord.bumpRev();
+    } catch (e) {
+      onError(`window opacity save: ${(e as Error).message ?? String(e)}`);
+    }
+  }
+
+  $effect(() => {
+    syncQuickOpacity();
+    const onSettingsChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<unknown>).detail;
+      if (!detail || detail === 'window') syncQuickOpacity();
+    };
+    document.addEventListener('aerotab:settings-changed', onSettingsChanged);
+    return () => document.removeEventListener('aerotab:settings-changed', onSettingsChanged);
+  });
+
+  $effect(() => {
+    if (!opacityPopoverOpen) return;
+    const onDocPointerDown = (ev: PointerEvent) => {
+      if (opacityPopoverRef && ev.target instanceof Node && !opacityPopoverRef.contains(ev.target)) {
+        opacityPopoverOpen = false;
+      }
+    };
+    const onDocKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') opacityPopoverOpen = false;
+    };
+    document.addEventListener('pointerdown', onDocPointerDown, true);
+    document.addEventListener('keydown', onDocKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onDocPointerDown, true);
+      document.removeEventListener('keydown', onDocKeyDown, true);
+    };
+  });
   let aiTroubleshootEnabled = $state(false);
   let troubleshootSeed = $state<TroubleshootSeed>();
   let troubleshootNonce = 0;
@@ -921,7 +982,12 @@
             Math.min(SIDEBAR_WIDTH_MAX, value.sidebarWidthPx),
           );
         }
+        const initialOpacity = typeof value.opacity === 'number' ? value.opacity : 100;
+        const initialAcrylic = value.acrylic === true;
+        const initialVibrancy = value.vibrancy === true;
+        launchedOpaque = initialOpacity >= 99.5 && !initialAcrylic && !initialVibrancy;
         applyWindowSettings(value);
+        syncQuickOpacity();
       }
     } catch { /* not configured yet */ }
     await loadHostStatsSettings();
@@ -2580,6 +2646,56 @@
       />
 
       <div class="session-auxiliary-toolbar">
+        {#if tabs.tabs.length > 0}
+          <div class="quick-opacity-wrap" bind:this={opacityPopoverRef}>
+            <button
+              type="button"
+              class="btn-ghost quick-opacity-trigger"
+              aria-expanded={opacityPopoverOpen}
+              aria-haspopup="dialog"
+              aria-pressed={quickOpacity < 100}
+              title={i18n.t('shell.opacityTitle')}
+              onclick={() => { opacityPopoverOpen = !opacityPopoverOpen; syncQuickOpacity(); }}
+            >
+              <SlidersHorizontal size={12} />
+              <span>{i18n.t('shell.opacity')} {quickOpacity}%</span>
+            </button>
+            {#if opacityPopoverOpen}
+              <div
+                class="quick-opacity-popover"
+                role="dialog"
+                aria-label={i18n.t('shell.opacityTitle')}
+              >
+                <div class="quick-opacity-header">
+                  <span>{i18n.t('settings.terminal.opacity', { value: quickOpacity })}</span>
+                </div>
+                <input
+                  type="range"
+                  min="40"
+                  max="100"
+                  step="1"
+                  aria-label={i18n.t('shell.opacityTitle')}
+                  value={quickOpacity}
+                  oninput={(e) => previewQuickOpacity(Number(e.currentTarget.value))}
+                  onchange={(e) => { void commitQuickOpacity(Number(e.currentTarget.value)); }}
+                />
+                <div class="quick-opacity-presets">
+                  {#each [65, 80, 90, 100] as preset}
+                    <button
+                      type="button"
+                      class="btn-ghost"
+                      aria-pressed={quickOpacity === preset}
+                      onclick={() => { void commitQuickOpacity(preset); }}
+                    >{preset === 100 ? i18n.t('shell.opacityReset') : `${preset}%`}</button>
+                  {/each}
+                </div>
+                {#if launchedOpaque && quickOpacity < 100}
+                  <p class="quick-opacity-hint">{i18n.t('settings.terminal.opacityRestartHint')}</p>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/if}
         <button class="btn-ghost" disabled={!activePane || !isSshPane(activePane)} aria-pressed={hasOpenSftpDock && !currentSftpCollapsed} onclick={()=>{void openSftpForActivePane();}}>{i18n.t('shell.files')}</button>
         <button class="btn-ghost" disabled={!activePane || !isSshPane(activePane)} aria-pressed={sessionPanelVisible.system} onclick={() => toggleSessionAuxiliary('system')}>{i18n.t('shell.system')}</button>
         <button class="btn-ghost" disabled={!tabs.activeId} aria-pressed={sessionPanelVisible.notes} onclick={() => toggleSessionAuxiliary('notes')}>{i18n.t('shell.notes')}</button>
@@ -2629,7 +2745,7 @@
             </div>
           {/each}
           {#if tabs.tabs.length === 0}
-            <div class="absolute inset-0 grid place-items-center text-[var(--color-fg-muted)] text-[12.5px]">
+            <div class="absolute inset-0 grid place-items-center bg-[var(--color-bg)] text-[var(--color-fg-muted)] text-[12.5px]">
               <div class="text-center max-w-[280px]">
                 <img src={logoUrl} alt="" class="aerotab-logo mx-auto mb-3 w-12 h-12 rounded-lg opacity-90" width="48" height="48" />
                 <div class="text-[var(--color-fg)] font-medium">{i18n.t('app.empty.title')}</div>
@@ -2654,7 +2770,7 @@
             <div class="w-9 shrink-0 border-l border-[var(--color-border-soft)] bg-[var(--color-panel)] flex flex-col items-center py-2 gap-1 shadow-[inset_1px_0_0_var(--color-border-soft)]">
               <button
                 type="button"
-                class="btn-ghost p-1.5 text-[var(--color-accent)]"
+                class="btn-ghost p-1.5 text-[var(--color-accent-text)]"
                 title={i18n.t('sftp.expandDock')}
                 aria-label={currentSftpDock
                   ? i18n.t('sftp.expandDock') + ': ' + currentSftpDock.name
@@ -2668,7 +2784,7 @@
                   {currentSftpDock.name}
                 </span>
                 {#if (dockTransferCounts[activeSftpKey] ?? 0) > 0}
-                  <span class="text-[12px] px-1 py-0.5 rounded bg-[var(--color-accent-soft)] text-[var(--color-accent)]">
+                  <span class="text-[12px] px-1 py-0.5 rounded bg-[var(--color-accent-soft)] text-[var(--color-accent-text)]">
                     {dockTransferCounts[activeSftpKey]}
                   </span>
                 {/if}
@@ -2806,7 +2922,7 @@
         <span class="hidden lg:inline text-[var(--color-fg-muted)]" title={i18n.t('app.footer.hostStatsUnavailable')}>{i18n.t('app.footer.statsUnavailable')}</span>
       {/if}
       {#if broadcastOn}
-        <span class="px-1.5 py-0.5 rounded text-[12px] bg-[var(--color-accent-soft)] text-[var(--color-accent)]" title={i18n.t('app.footer.broadcastOn')}>
+        <span class="px-1.5 py-0.5 rounded text-[12px] bg-[var(--color-accent-soft)] text-[var(--color-accent-text)]" title={i18n.t('app.footer.broadcastOn')}>
           Bcast
         </span>
       {/if}
@@ -2967,7 +3083,7 @@
     align-items: center;
     gap: 4px;
     padding: 3px 10px;
-    background: var(--color-bg-soft);
+    background: var(--color-panel);
     border-bottom: 1px solid var(--color-border-soft);
   }
   .session-auxiliary-toolbar button {
@@ -2980,7 +3096,63 @@
   .session-auxiliary-toolbar button[aria-pressed="true"] {
     color: var(--color-accent-text);
     background: var(--color-accent-soft);
-    border-color: color-mix(in oklab, var(--color-accent) 35%, var(--color-border-soft));
+    border-color: color-mix(in oklab, var(--color-accent-text) 35%, var(--color-border-soft));
+  }
+  .quick-opacity-wrap {
+    position: relative;
+    margin-right: auto;
+    display: inline-flex;
+    align-items: center;
+  }
+  .quick-opacity-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .quick-opacity-popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: var(--z-menu);
+    width: 260px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--color-panel);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-lg);
+  }
+  .quick-opacity-header {
+    font-size: var(--text-meta);
+    font-weight: 600;
+    color: var(--color-fg);
+    font-variant-numeric: tabular-nums;
+  }
+  .quick-opacity-popover input[type="range"] {
+    width: 100%;
+    cursor: pointer;
+  }
+  .quick-opacity-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .quick-opacity-presets button {
+    font-size: 11px;
+    padding: 2px 7px;
+    min-height: 22px;
+    border: 1px solid var(--color-border-soft);
+    border-radius: var(--radius-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .quick-opacity-hint {
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--color-warning);
   }
   @media (pointer: coarse), (max-width: 640px) {
     .footer-nav-btn,

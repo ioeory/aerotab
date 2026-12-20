@@ -2,33 +2,33 @@
 @import "@xterm/xterm/css/xterm.css";
 
 @theme {
-  --color-bg: #17191c;
-  --color-panel: #1d2024;
-  --color-panel-2: #272b30;
-  --color-bg-soft: #1a1d20;
-  --color-surface-raised: #2b3036;
-  --color-border: #49515c;
-  --color-border-soft: #373d46;
-  --color-fg: #f0f1f3;
-  --color-fg-muted: #b5bcc6;
-  --color-fg-subtle: #9aa3b0;
-  --color-accent: #a9bdf0;
-  --color-accent-fg: #17191c;
-  --color-accent-text: #a9bdf0;
-  --color-accent-soft: #333947;
-  --color-surface-hover: #2e3135;
-  --color-surface-selected: #363c49;
-  --color-surface-disabled: #272b30;
-  --color-fg-disabled: #838b96;
-  --color-focus-ring: #a9bdf0;
-  --color-success: #a4d7ad;
-  --color-danger: #f2a3ab;
-  --color-danger-soft: #372f34;
-  --color-warning: #e9c386;
-  --color-info: #a5c2ff;
-  --color-scrollbar-thumb: #49515c;
-  --color-scrollbar-hover: #b5bcc6;
-  --color-overlay: #00000099;
+  --color-bg: #161618;
+  --color-panel: #1d1d20;
+  --color-panel-2: #252529;
+  --color-bg-soft: #1a1a1d;
+  --color-surface-raised: #2d2d32;
+  --color-border: #3d3d44;
+  --color-border-soft: #2e2e34;
+  --color-fg: #e2e2e6;
+  --color-fg-muted: #9c9ca6;
+  --color-fg-subtle: #888891;
+  --color-accent: #7ea8f8;
+  --color-accent-fg: #15161a;
+  --color-accent-text: #7ea8f8;
+  --color-accent-soft: #2d3343;
+  --color-surface-hover: #2b2b2e;
+  --color-surface-selected: #30394b;
+  --color-surface-disabled: #252529;
+  --color-fg-disabled: #74747b;
+  --color-focus-ring: #7ea8f8;
+  --color-success: #8fd29d;
+  --color-danger: #ee95a1;
+  --color-danger-soft: #362b2f;
+  --color-warning: #e4bf7c;
+  --color-info: #7ea8f8;
+  --color-scrollbar-thumb: #3d3d44;
+  --color-scrollbar-hover: #9c9ca6;
+  --color-overlay: #0000008c;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -57,7 +57,7 @@
 
 :root {
   color-scheme: dark light;
-  accent-color: var(--color-accent);
+  accent-color: var(--color-accent-text);
 
   --z-dock: 20;
   --z-float: 45;
@@ -84,6 +84,36 @@
   --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.24), 0 1px 3px rgba(0, 0, 0, 0.16);
   --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.38), 0 2px 8px rgba(0, 0, 0, 0.22);
   --ring-focus: 0 0 0 2px var(--color-panel), 0 0 0 4px var(--color-focus-ring);
+
+  /* Adaptive profile/badge role tones (dark defaults) */
+  --tone-blue-fg: #82a9f5; --tone-blue-bg: #82a9f51a; --tone-blue-border: #82a9f540;
+  --tone-green-fg: #8dd19b; --tone-green-bg: #8dd19b18; --tone-green-border: #8dd19b3d;
+  --tone-purple-fg: #c4a6f0; --tone-purple-bg: #c4a6f018; --tone-purple-border: #c4a6f03d;
+  --tone-cyan-fg: #7cc6f0; --tone-cyan-bg: #7cc6f018; --tone-cyan-border: #7cc6f03d;
+  --tone-orange-fg: #ebb07a; --tone-orange-bg: #ebb07a18; --tone-orange-border: #ebb07a3d;
+  --tone-amber-fg: #e2be7d; --tone-amber-bg: #e2be7d18; --tone-amber-border: #e2be7d3d;
+  --tone-teal-fg: #7fd1c5; --tone-teal-bg: #7fd1c518; --tone-teal-border: #7fd1c53d;
+  --tone-rose-fg: #f095a2; --tone-rose-bg: #f095a218; --tone-rose-border: #f095a23d;
+  --tone-slate-fg: #b8c0d4; --tone-slate-bg: #b8c0d418; --tone-slate-border: #b8c0d43d;
+  --tone-neutral-fg: var(--color-fg-muted); --tone-neutral-bg: var(--color-panel-2); --tone-neutral-border: var(--color-border-soft);
+}
+
+:root[data-theme-mode="light"] {
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-panel: 0 4px 16px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-lg: 0 14px 36px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
+
+  /* Accessible light-mode role tones (>= 5:1 on raised, >= 4.5:1 on panel-2) */
+  --tone-blue-fg: #1e54b3; --tone-blue-bg: #1e54b315; --tone-blue-border: #1e54b338;
+  --tone-green-fg: #1e6b3a; --tone-green-bg: #1e6b3a16; --tone-green-border: #1e6b3a3a;
+  --tone-purple-fg: #6b3fa0; --tone-purple-bg: #6b3fa015; --tone-purple-border: #6b3fa036;
+  --tone-cyan-fg: #185e96; --tone-cyan-bg: #185e9616; --tone-cyan-border: #185e9638;
+  --tone-orange-fg: #8f440c; --tone-orange-bg: #8f440c16; --tone-orange-border: #8f440c38;
+  --tone-amber-fg: #7d520b; --tone-amber-bg: #7d520b16; --tone-amber-border: #7d520b38;
+  --tone-teal-fg: #156962; --tone-teal-bg: #15696215; --tone-teal-border: #15696236;
+  --tone-rose-fg: #a8283b; --tone-rose-bg: #a8283b15; --tone-rose-border: #a8283b36;
+  --tone-slate-fg: #485161; --tone-slate-bg: #48516114; --tone-slate-border: #48516136;
+  --tone-neutral-fg: var(--color-fg-muted); --tone-neutral-bg: var(--color-panel-2); --tone-neutral-border: var(--color-border-soft);
 }
 
 html {
@@ -124,11 +154,10 @@ body {
   font-family: var(--font-sans);
   font-size: var(--text-ui);
   -webkit-font-smoothing: antialiased;
-  /* Body background respects the Window-section opacity slider. Tauri's
-   * window is configured with transparent:true, so reducing alpha lets the
-   * OS desktop / wallpaper show through. Keep this to a single painted layer:
-   * alpha on html+body+#root compounds and makes 58% look almost opaque. */
-  background: color-mix(in srgb, var(--color-bg) var(--ui-bg-opacity-percent), transparent);
+  /* Keep #root opaque by default. When opacity < 100%, body[data-translucent="true"]
+   * makes #root and the terminal viewport chain transparent so the terminal itself
+   * paints a single alpha layer (no double-alpha compounding or theme bleed). */
+  background: var(--color-bg);
 }
 
 /* Spaciness — zoom the shell, but counter-zoom terminal surfaces so xterm
@@ -175,13 +204,15 @@ body[data-pane-drag-active] .terminal-surface {
  * `data-translucent="true"` to <body>. Keep translucency scoped strictly to the
  * terminal viewport chain so the sidebar, tab bar, status bar, side panels,
  * non-terminal workspaces, modals, and RDP/VNC panes remain 100% opaque. */
+body[data-translucent="true"] #root {
+  background: transparent;
+}
 body[data-translucent="true"] .resource-host {
   background-color: var(--color-bg);
 }
 body[data-translucent="true"] .session-workspace,
 body[data-translucent="true"] .workbench,
-body[data-translucent="true"] .terminal-host,
-body[data-translucent="true"] .terminal-surface,
+body[data-translucent="true"] [data-pane-drop-pane],
 body[data-translucent="true"] .terminal-surface .bg-\[var\(--color-bg\)\],
 body[data-translucent="true"] .terminal-surface .bg-\[var\(--color-panel\)\],
 body[data-translucent="true"] .terminal-surface .bg-\[var\(--color-panel-2\)\] {
@@ -423,6 +454,10 @@ dialog.app-confirm-dialog--anchored {
 .settings-section .btn-primary:hover:not([disabled]) {
   filter: brightness(1.07);
 }
+:root[data-theme-mode="light"] .btn-primary:hover:not([disabled]),
+:root[data-theme-mode="light"] .settings-section .btn-primary:hover:not([disabled]) {
+  filter: brightness(0.92);
+}
 
 .btn-secondary,
 .settings-section .btn-secondary {
@@ -482,6 +517,9 @@ dialog.app-confirm-dialog--anchored {
   line-height: var(--leading-ui);
   transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease, background-color var(--duration-fast) ease;
 }
+:root[data-theme-mode="light"] :is(.input, .select, .settings-section .input, .settings-section .select) {
+  background: var(--color-surface-raised);
+}
 .input:hover:not(:disabled),
 .select:hover:not(:disabled),
 .settings-section .input:hover:not(:disabled),
@@ -493,8 +531,8 @@ dialog.app-confirm-dialog--anchored {
 .settings-section .input:focus,
 .settings-section .select:focus {
   outline: none;
-  border-color: var(--color-accent);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-accent) 22%, transparent);
+  border-color: var(--color-accent-text);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-accent-text) 22%, transparent);
 }
 .input::placeholder,
 .settings-section .input::placeholder {
@@ -645,7 +683,7 @@ dialog.app-confirm-dialog--anchored {
     opacity var(--duration-fast) ease;
 }
 .tab-shell[aria-selected="true"] {
-  box-shadow: inset 0 2px 0 var(--color-accent);
+  box-shadow: inset 0 2px 0 var(--color-accent-text);
 }
 .tab-shell[draggable="true"]:active {
   opacity: 0.85;
@@ -833,7 +871,7 @@ dialog.app-confirm-dialog--anchored {
   color: var(--color-danger);
 }
 .ws-banner--accent {
-  border-color: color-mix(in oklab, var(--color-accent) 50%, var(--color-border-soft));
+  border-color: color-mix(in oklab, var(--color-accent-text) 50%, var(--color-border-soft));
   background: var(--color-accent-soft);
 }
 
@@ -893,7 +931,7 @@ dialog.app-confirm-dialog--anchored {
   color: var(--color-danger);
 }
 .ws-badge--accent {
-  border-color: color-mix(in oklab, var(--color-accent) 45%, var(--color-border-soft));
+  border-color: color-mix(in oklab, var(--color-accent-text) 45%, var(--color-border-soft));
   background: var(--color-accent-soft);
   color: var(--color-accent-text);
 }

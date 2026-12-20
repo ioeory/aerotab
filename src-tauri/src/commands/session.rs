@@ -187,14 +187,18 @@ pub(super) fn register_sessions(dispatcher: &Dispatcher, state: Arc<AppState>) {
                 let x11 = load_ssh_x11_options(&st).await;
                 ssh::validate_x11_forward(&x11).map_err(invalid_params)?;
                 let transport = load_ssh_transport_settings(&st).await;
+                let (prompt_cfg, prompt_cache_dir) = load_terminal_prompt_config(&st).await;
                 let profile = materialize_ssh_profile(&st, p.profile).await?;
-                let mut shell = ssh::connect_shell_with_known_hosts(
+                let mut shell = ssh::connect_shell_with_prompt(
                     &profile,
                     cols as u32,
                     rows as u32,
                     kh,
+                    None,
                     Some(x11),
                     transport,
+                    Some(&prompt_cfg),
+                    prompt_cache_dir.as_deref(),
                 )
                 .await
                 .map_err(|e| internal(e.to_string()))?;
@@ -243,17 +247,21 @@ pub(super) fn register_sessions(dispatcher: &Dispatcher, state: Arc<AppState>) {
                 let x11 = load_ssh_x11_options(&st).await;
                 ssh::validate_x11_forward(&x11).map_err(invalid_params)?;
                 let transport = load_ssh_transport_settings(&st).await;
+                let (prompt_cfg, prompt_cache_dir) = load_terminal_prompt_config(&st).await;
                 let (mut shell, ssh_host) = match profile.spec {
                     ProfileKind::Ssh { ssh } => {
                         let ssh_host = ssh.host.clone();
                         let ssh = materialize_ssh_profile(&st, ssh).await?;
-                        let shell = ssh::connect_shell_with_known_hosts(
+                        let shell = ssh::connect_shell_with_prompt(
                             &ssh,
                             cols as u32,
                             rows as u32,
                             kh,
+                            None,
                             Some(x11),
                             transport,
+                            Some(&prompt_cfg),
+                            prompt_cache_dir.as_deref(),
                         )
                         .await
                         .map_err(|e| internal(e.to_string()))?;

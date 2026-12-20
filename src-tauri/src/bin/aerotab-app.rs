@@ -820,6 +820,16 @@ fn close_current_window(window: tauri::WebviewWindow) -> Result<(), String> {
     window.close().map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn set_window_theme(window: tauri::WebviewWindow, mode: String) -> Result<(), String> {
+    let theme = match mode.as_str() {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    };
+    window.set_theme(theme).map_err(|e| e.to_string())
+}
+
 fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != MAIN_WINDOW_LABEL {
         return Err("command requires main window".to_string());
@@ -1933,6 +1943,7 @@ fn main() {
             open_file_transfer_window,
             close_current_window,
             authorize_main_window_close,
+            set_window_theme,
             rpc,
             terminal_frames,
             check_update,

@@ -35,7 +35,7 @@ const BG_FS = `#version 300 es
 precision mediump float;
 in vec4 v_color;
 out vec4 o;
-void main() { o = v_color; }`;
+void main() { o = vec4(v_color.rgb * v_color.a, v_color.a); }`;
 
 const GLYPH_VS = `#version 300 es
 precision highp float;
@@ -60,7 +60,8 @@ uniform sampler2D u_atlas;
 out vec4 o;
 void main() {
   float a = texture(u_atlas, v_uv).a;
-  o = vec4(v_color.rgb, v_color.a * a);
+  float outA = v_color.a * a;
+  o = vec4(v_color.rgb * outA, outA);
 }`;
 
 function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
@@ -139,7 +140,7 @@ export class WebGLRenderer implements GridRenderer {
     const gl = canvas.getContext('webgl2', {
       alpha: true,
       antialias: false,
-      premultipliedAlpha: false,
+      premultipliedAlpha: true,
       preserveDrawingBuffer: false,
     });
     if (!gl) throw new Error('termgrid: webgl2 unavailable');
@@ -180,7 +181,7 @@ export class WebGLRenderer implements GridRenderer {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
 
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
 
   resize(cols: number, rows: number, metrics: CellMetrics, dpr: number) {
@@ -216,8 +217,9 @@ export class WebGLRenderer implements GridRenderer {
     const cw = this.metrics.width;
     const ch = this.metrics.height;
     const [br, bg, bb] = rgba(palette.background);
+    const ba = palette.backgroundAlpha;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    gl.clearColor(br, bg, bb, palette.backgroundAlpha);
+    gl.clearColor(br * ba, bg * ba, bb * ba, ba);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     let bgCount = 0;

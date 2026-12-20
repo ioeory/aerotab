@@ -8,7 +8,6 @@
   import { i18n } from '../../../lib/i18n.svelte';
   import { settingsCoord } from '../../../lib/settingsStore.svelte';
   import { applyWindowSettings, getWindowSettings } from '../../../lib/windowSettings';
-  import { getSessionInfo, type DesktopSessionInfo } from '../../../lib/sessionInfo';
 
   interface Props { rpc: RpcClient; onError: (msg: string) => void }
   let { rpc, onError }: Props = $props();
@@ -34,23 +33,15 @@
   let confirmCloseWithMultipleTabs = $state(true);
   let disableGpuAcceleration = $state(false);
   let useNativeWindowControls = $state(true);
-  let desktopSession = $state<DesktopSessionInfo | null>(null);
-
-  const showWaylandOpacityHint = $derived(
-    !!desktopSession?.wayland && opacity < 100,
-  );
-
-  async function refreshDesktopSession() {
-    try {
-      desktopSession = await getSessionInfo(rpc);
-    } catch {
-      desktopSession = null;
-    }
-  }
 
   function currentValue() {
+    const latest = getWindowSettings();
     return {
-      frameStyle, opacity, acrylic, vibrancy, spaciness, tabsLocation,
+      frameStyle,
+      opacity: typeof latest.opacity === 'number' ? latest.opacity : opacity,
+      acrylic: typeof latest.acrylic === 'boolean' ? latest.acrylic : acrylic,
+      vibrancy: typeof latest.vibrancy === 'boolean' ? latest.vibrancy : vibrancy,
+      spaciness, tabsLocation,
       sidebarVisible,
       dockSide, dockAlwaysOnTop, dockHideOnBlur, dockHotkey,
       trayEnabled, trayMinimizeToTray,
@@ -115,10 +106,7 @@
 
   onMount(() => {
     settingsCoord.registerSaver('window', save);
-    void (async () => {
-      await load();
-      await refreshDesktopSession();
-    })();
+    void load();
   });
   onDestroy(() => {
     applyWindowSettings(appliedWindow, { replace: true });
@@ -133,7 +121,7 @@
   {:else if loading}<p role="status">{i18n.t('common.loading')}</p>{/if}
   <fieldset disabled={!loaded || settingsCoord.saving} class="settings-fields">
 
-  <div class="section-h">{i18n.t('window.frameTransparency')}</div>
+  <div class="section-h">{i18n.t('window.frame')}</div>
   <label class="row">
     <span class="row-label">{i18n.t('window.frameStyle')}</span>
     <select bind:value={frameStyle} onchange={markDirty}>
@@ -145,21 +133,6 @@
   <label class="row">
     <span class="row-label">{i18n.t('window.nativeControls')}</span>
     <input type="checkbox" bind:checked={useNativeWindowControls} onchange={markDirty} />
-  </label>
-  <label class="row">
-    <span class="row-label">{i18n.t('window.opacity', { value: opacity })}</span>
-    <input type="range" min="40" max="100" step="1" bind:value={opacity} oninput={markDirty} />
-  </label>
-  {#if showWaylandOpacityHint}
-    <p class="hint warn">{i18n.t('window.waylandOpacityHint')}</p>
-  {/if}
-  <label class="row">
-    <span class="row-label">{i18n.t('window.acrylic')}</span>
-    <input type="checkbox" bind:checked={acrylic} onchange={markDirty} />
-  </label>
-  <label class="row">
-    <span class="row-label">{i18n.t('window.vibrancy')}</span>
-    <input type="checkbox" bind:checked={vibrancy} onchange={markDirty} />
   </label>
 
   <div class="section-h">{i18n.t('window.layout')}</div>
@@ -235,7 +208,6 @@
 <style>
   .settings-fields { border: 0; padding: 0; min-width: 0; }
   .hint { font-size: 12px; color: var(--color-fg-muted); margin-bottom: 6px; }
-  .hint.warn { color: var(--color-warning, #c9a227); }
   .section-h {
     margin-top: 16px; margin-bottom: 6px; font-size: 11.5px;
     text-transform: uppercase; color: var(--color-fg-muted); letter-spacing: 0.04em;
@@ -252,6 +224,6 @@
     width: 100%; max-width: 380px;
   }
   .row input[type='range'] { max-width: 380px; }
-  .row input:focus, .row select:focus { outline: none; border-color: var(--color-accent); }
+  .row input:focus, .row select:focus { outline: none; border-color: var(--color-accent-text); }
   .row input:disabled, .row select:disabled { opacity: 0.5; }
 </style>

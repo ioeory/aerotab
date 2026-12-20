@@ -35,6 +35,7 @@ pub mod agent {
 pub mod ephemeral_agent;
 pub mod keys;
 pub mod known_hosts;
+pub mod prompt;
 pub mod sftp;
 pub mod stats;
 pub mod tunnel;
@@ -1051,6 +1052,33 @@ pub async fn connect_shell_with_verifier(
     x11: Option<X11ForwardOptions>,
     transport: SshTransportSettings,
 ) -> Result<SshShell, SshError> {
+    connect_shell_with_prompt(
+        profile,
+        cols,
+        rows,
+        known_hosts,
+        verifier,
+        x11,
+        transport,
+        None,
+        None,
+    )
+    .await
+}
+
+/// Connect an interactive SSH shell with optional non-invasive terminal prompt provisioning.
+#[allow(clippy::too_many_arguments)]
+pub async fn connect_shell_with_prompt(
+    profile: &SshProfile,
+    cols: u32,
+    rows: u32,
+    known_hosts: Option<KnownHosts>,
+    verifier: Option<Arc<dyn HostKeyVerifier>>,
+    x11: Option<X11ForwardOptions>,
+    transport: SshTransportSettings,
+    prompt_config: Option<&prompt::TerminalPromptConfig>,
+    prompt_cache_dir: Option<&std::path::Path>,
+) -> Result<SshShell, SshError> {
     let x11_enabled = x11.as_ref().is_some_and(|o| o.enabled);
     let x11_display = x11
         .as_ref()
@@ -1070,6 +1098,13 @@ pub async fn connect_shell_with_verifier(
         })
         .await?;
 
+    let prompt_cmd = match prompt_config {
+        Some(cfg) if cfg.kind != prompt::TerminalPromptKind::None => {
+            prompt::prepare_remote_prompt(&handle, cfg, prompt_cache_dir).await
+        }
+        _ => None,
+    };
+
     let mut channel = handle
         .channel_open_session()
         .await
@@ -1085,10 +1120,20 @@ pub async fn connect_shell_with_verifier(
             .await
             .map_err(|e| SshError::Channel(format!("x11 forward: {e}")))?;
     }
-    channel
-        .request_shell(true)
-        .await
-        .map_err(|e| SshError::Channel(e.to_string()))?;
+    if let Some(cmd) = prompt_cmd {
+        if let Err(err) = channel.exec(true, cmd.as_bytes()).await {
+            tracing::warn!(error = %err, "managed prompt exec failed; falling back to default shell");
+            channel
+                .request_shell(true)
+                .await
+                .map_err(|e| SshError::Channel(e.to_string()))?;
+        }
+    } else {
+        channel
+            .request_shell(true)
+            .await
+            .map_err(|e| SshError::Channel(e.to_string()))?;
+    }
 
     let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>(64);
     let (ops_tx, mut ops_rx) = mpsc::channel::<ShellOp>(64);

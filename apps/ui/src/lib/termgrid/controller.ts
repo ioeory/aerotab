@@ -396,6 +396,13 @@ export class NativeTerminalController {
     this.schedulePaint();
   }
 
+  setTranslucent(on: boolean) {
+    if (!!this.opts.translucent === on) return;
+    this.opts.translucent = on;
+    // WebGL2 renders premultiplied transparent glyphs natively; no canvas swap needed.
+    if (this.started && this.visible && !this.disposed) this.schedulePaint();
+  }
+
   setFont(partial: Partial<FontSpec> & { family?: string; size?: number }) {
     if ((partial.family ?? this.opts.fontFamily ?? 'JetBrains Mono, Menlo, monospace') === this.spec.family
       && (partial.size ?? this.opts.fontSize ?? 15) === this.spec.size
@@ -692,7 +699,7 @@ export class NativeTerminalController {
 
   private createRenderer(forceCanvas2d = false) {
     const pref = this.opts.renderer ?? 'auto';
-    const force2d = forceCanvas2d || pref === 'canvas2d' || !!this.opts.translucent || !!this.opts.ligatures;
+    const force2d = forceCanvas2d || pref === 'canvas2d' || !!this.opts.ligatures;
     if (!force2d) {
       try {
         this.renderer = new WebGLRenderer(this.opts.canvas, this.spec, this.metrics);

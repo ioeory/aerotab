@@ -15,6 +15,6 @@
 <style>
   .view-switch { display: flex; gap: 2px; border: 1px solid var(--color-border-soft); border-radius: 8px; padding: 3px; }
   button { display: grid; place-items: center; width: 38px; min-height: 36px; border-radius: 5px; color: var(--color-fg-muted); background: transparent; cursor: pointer; }
-  button:hover, button.chosen { background: var(--color-panel-2); color: var(--color-accent); }
-  button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+  button:hover, button.chosen { background: var(--color-panel-2); color: var(--color-accent-text); }
+  button:focus-visible { outline: 2px solid var(--color-accent-text); outline-offset: 2px; }
 </style>

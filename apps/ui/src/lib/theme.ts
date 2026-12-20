@@ -21,148 +21,152 @@ export interface Theme {
 
 export const TOKYO_NIGHT: Theme = {
   name: 'tokyo-night',
-  label: 'Slate',
-  bg: '#0b0d12',
-  panel: '#13161d',
-  panel2: '#1a1e27',
-  fg: '#c0caf5',
-  fgMuted: '#6b7894',
-  border: '#2a2f3a',
-  borderSoft: '#1f232c',
-  accent: '#7aa2f7',
-  danger: '#f7768e',
+  label: 'Obsidian Slate',
+  bg: '#15181e',
+  panel: '#1b1f27',
+  panel2: '#232833',
+  surfaceRaised: '#292f3c',
+  fg: '#dce1ea',
+  fgMuted: '#96a1b5',
+  border: '#363e4d',
+  borderSoft: '#282f3c',
+  accent: '#7ea6f4',
+  danger: '#ed94a0',
   ansi: [
-    '#15161e', '#f7768e', '#9ece6a', '#e0af68',
-    '#7aa2f7', '#bb9af7', '#7dcfff', '#a9b1d6',
-    '#414868', '#f7768e', '#9ece6a', '#e0af68',
-    '#7aa2f7', '#bb9af7', '#7dcfff', '#c0caf5',
+    '#1b1f27', '#ed94a0', '#8dd19b', '#e2bd7e',
+    '#7ea6f4', '#c4a6f0', '#79c9d4', '#cbd2e0',
+    '#6b768a', '#f4acb6', '#a4e0b1', '#eed098',
+    '#9abdfa', '#d5bef7', '#95dbe4', '#e6ebf4',
   ],
 };
 
 export const SOLARIZED_DARK: Theme = {
   name: 'solarized-dark',
   label: 'Deep teal',
-  bg: '#002b36',
-  panel: '#073642',
-  panel2: '#0a4150',
-  fg: '#93a1a1',
-  fgMuted: '#586e75',
-  border: '#0e4a59',
-  borderSoft: '#093540',
-  accent: '#268bd2',
-  danger: '#dc322f',
+  bg: '#131f21',
+  panel: '#192729',
+  panel2: '#213134',
+  surfaceRaised: '#283b3e',
+  fg: '#d9e6e4',
+  fgMuted: '#99b2af',
+  border: '#384e51',
+  borderSoft: '#283b3e',
+  accent: '#6fbdb8',
+  danger: '#e88f96',
   ansi: [
-    '#073642', '#dc322f', '#859900', '#b58900',
-    '#268bd2', '#d33682', '#2aa198', '#eee8d5',
-    '#002b36', '#cb4b16', '#586e75', '#657b83',
-    '#839496', '#6c71c4', '#93a1a1', '#fdf6e3',
+    '#192729', '#e88f96', '#92c98e', '#dfc17d',
+    '#78b8e0', '#c4a2d9', '#6fbdb8', '#cadad7',
+    '#6f8784', '#f2a8ae', '#a9daa6', '#edd498',
+    '#94caec', '#d6b9e6', '#8cd2cd', '#e8f1f0',
   ],
 };
 
 export const GRUVBOX_DARK: Theme = {
   name: 'gruvbox-dark',
-  label: 'Warm graphite',
-  bg: '#1d2021',
-  panel: '#282828',
-  panel2: '#32302f',
-  fg: '#ebdbb2',
-  fgMuted: '#928374',
-  border: '#3c3836',
-  borderSoft: '#282828',
-  accent: '#fabd2f',
-  danger: '#fb4934',
+  label: 'Ink Espresso',
+  bg: '#181715',
+  panel: '#201e1b',
+  panel2: '#282522',
+  surfaceRaised: '#302d29',
+  fg: '#e5e0d5',
+  fgMuted: '#a69f92',
+  border: '#3f3a34',
+  borderSoft: '#302c27',
+  accent: '#6ab0c7',
+  danger: '#e88f88',
   ansi: [
-    '#282828', '#cc241d', '#98971a', '#d79921',
-    '#458588', '#b16286', '#689d6a', '#a89984',
-    '#928374', '#fb4934', '#b8bb26', '#fabd2f',
-    '#83a598', '#d3869b', '#8ec07c', '#ebdbb2',
+    '#201e1b', '#e88f88', '#98c98a', '#dfb976',
+    '#6ab0c7', '#c4a2d4', '#78c4b8', '#cfc9bc',
+    '#7d776c', '#f2a69f', '#aed8a1', '#ecd090',
+    '#86c4d8', '#d6b8e3', '#92d6cb', '#ece7dc',
   ],
 };
 
 export const ONE_LIGHT: Theme = {
   name: 'one-light',
-  label: 'Warm light',
-  bg: '#fafafa',
-  panel: '#eaeaeb',
-  panel2: '#e0e0e2',
-  fg: '#383a42',
-  fgMuted: '#8b8e94',
-  border: '#c8c8c9',
-  borderSoft: '#dadada',
-  accent: '#4078f2',
-  danger: '#e45649',
+  label: 'Warm Paper',
+  bg: '#fcfaf4',
+  panel: '#f3efe6',
+  panel2: '#e9e3d7',
+  fg: '#24211d',
+  fgMuted: '#5c554b',
+  border: '#d6cfc1',
+  borderSoft: '#e4dfd3',
+  accent: '#1e6278',
+  danger: '#a83232',
   ansi: [
-    '#fafafa', '#e45649', '#50a14f', '#c18401',
-    '#4078f2', '#a626a4', '#0184bc', '#383a42',
-    '#a0a1a7', '#e45649', '#50a14f', '#c18401',
-    '#4078f2', '#a626a4', '#0184bc', '#090a0b',
+    '#24211d', '#af3029', '#3c6e2f', '#8c5d0b',
+    '#1e6278', '#7d438a', '#1e6e68', '#6d675d',
+    '#7a7469', '#c23830', '#457d36', '#9e690d',
+    '#2d768f', '#8f4d9e', '#248079', '#1b1917',
   ],
 };
 
 export const TERMORA_DARK: Theme = {
   name: 'termora-dark',
-  label: 'Graphite',
-  bg: '#0f1117',
-  panel: '#171a22',
-  panel2: '#20242e',
-  bgSoft: '#121620',
-  surfaceRaised: '#1c212b',
-  fg: '#d8dee9',
-  fgMuted: '#8f9bad',
-  border: '#303642',
-  borderSoft: '#252b35',
-  accent: '#5b8def',
-  danger: '#e06c75',
+  label: 'Carbon Studio',
+  bg: '#161618',
+  panel: '#1d1d20',
+  panel2: '#252529',
+  bgSoft: '#19191c',
+  surfaceRaised: '#2d2d32',
+  fg: '#e2e2e6',
+  fgMuted: '#9c9ca6',
+  border: '#3d3d44',
+  borderSoft: '#2e2e34',
+  accent: '#7ea8f8',
+  danger: '#ee95a1',
   ansi: [
-    '#1b1f27', '#e06c75', '#98c379', '#d19a66',
-    '#61afef', '#c678dd', '#56b6c2', '#abb2bf',
-    '#5c6370', '#e06c75', '#98c379', '#e5c07b',
-    '#61afef', '#c678dd', '#56b6c2', '#d8dee9',
+    '#1d1d20', '#ee95a1', '#8fd29d', '#e4bf7c',
+    '#7ea8f8', '#c4a6f0', '#7acbd5', '#d0d0d6',
+    '#74747e', '#f5aeb8', '#a6e0b3', '#efd096',
+    '#9bc0ff', '#d5bef7', '#96dde5', '#e8e8ec',
   ],
 };
 
 export const TERMORA_LIGHT: Theme = {
   name: 'termora-light',
-  label: 'Cloud',
-  bg: '#f6f7fb',
-  panel: '#ffffff',
-  panel2: '#eef1f6',
-  bgSoft: '#f0f2f7',
+  label: 'Alabaster',
+  bg: '#fbfbfa',
+  panel: '#f2f2ef',
+  panel2: '#e8e8e4',
+  bgSoft: '#f5f5f3',
   surfaceRaised: '#ffffff',
-  fg: '#252a33',
-  fgMuted: '#677183',
-  border: '#d4d9e3',
-  borderSoft: '#e2e6ee',
-  accent: '#356dd9',
-  danger: '#c4454d',
+  fg: '#1f2328',
+  fgMuted: '#57606a',
+  border: '#d4d4ce',
+  borderSoft: '#e2e2dd',
+  accent: '#1d56b8',
+  danger: '#b42a3b',
   ansi: [
-    '#252a33', '#c4454d', '#4d7c2f', '#a36500',
-    '#356dd9', '#8f4bb8', '#1f7a8c', '#677183',
-    '#8a94a6', '#c4454d', '#4d7c2f', '#a36500',
-    '#356dd9', '#8f4bb8', '#1f7a8c', '#111827',
+    '#1f2328', '#b8303e', '#226c3d', '#8a580c',
+    '#1d56b8', '#743da8', '#156a78', '#6a6c72',
+    '#6f7177', '#c93444', '#287b46', '#9c630e',
+    '#2563c9', '#864ac0', '#197b8b', '#141518',
   ],
 };
 
-// Original AeroTab surface families. No third-party palette collection is used.
-const ORIGINAL_UI: Array<[string, string, ThemeMode, string, string, string, string]> = [
-  ['ink', 'Ink', 'dark', '#080b10', '#101620', '#182230', '#a1c4ff'],
-  ['aubergine', 'Aubergine', 'dark', '#211026', '#2a1630', '#35203d', '#e7b3f2'],
-  ['forest', 'Forest', 'dark', '#0c2017', '#142a1e', '#1e3528', '#9ee0b1'],
-  ['copper', 'Copper', 'dark', '#27170e', '#302117', '#3c2a1c', '#ffbd8e'],
-  ['ocean', 'Ocean', 'dark', '#081d30', '#10283c', '#183348', '#91d7ff'],
-  ['rosewood', 'Rosewood', 'dark', '#29131c', '#321c26', '#3e2732', '#ffb0cc'],
-  ['olive', 'Olive', 'dark', '#1d2110', '#272d18', '#323921', '#d6e59b'],
-  ['ultraviolet', 'Ultraviolet', 'dark', '#181334', '#231c42', '#2e2851', '#c5b6ff'],
-  ['carbon', 'Carbon', 'dark', '#0e0e0e', '#191919', '#292929', '#dddddd'],
-  ['lagoon', 'Lagoon', 'dark', '#062728', '#0c3133', '#173d40', '#85e2de'],
-  ['parchment', 'Parchment', 'light', '#f6edda', '#fff8e9', '#e9dfca', '#725118'],
-  ['glacier', 'Glacier', 'light', '#e7f3fa', '#f5fcff', '#d8e8f2', '#225b83'],
-  ['sakura', 'Sakura', 'light', '#fbeaf0', '#fff6f9', '#efdae4', '#843c60'],
-  ['mint', 'Mint', 'light', '#e6f5e9', '#f5fff7', '#d5e9db', '#23633c'],
-  ['lavender', 'Lavender', 'light', '#efeafa', '#faf7ff', '#e2dbf0', '#67428e'],
-  ['sandstone', 'Sandstone', 'light', '#f4e7da', '#fff6ed', '#e7d7c6', '#7d4b2b'],
-  ['porcelain', 'Porcelain', 'light', '#f0f0ee', '#ffffff', '#dededc', '#494949'],
-  ['seafoam', 'Seafoam', 'light', '#e0f4f0', '#f2fffc', '#cce8e1', '#1c6259'],
+// Original AeroTab surface families. All values are low-glare / low-halation
+// with hue-matched borders and properly stepped raised surfaces.
+const ORIGINAL_UI: Array<[string, string, UiPalette]> = [
+  ['ink', 'Ink', { label: 'Ink', mode: 'dark', bg: '#12161d', panel: '#181d26', panel2: '#202632', raised: '#272e3d', fg: '#dce2ee', muted: '#95a0b5', border: '#353f52', accent: '#85b0f8' }],
+  ['aubergine', 'Aubergine', { label: 'Aubergine', mode: 'dark', bg: '#1b161f', panel: '#231d28', panel2: '#2c2533', raised: '#342c3c', fg: '#e4dce8', muted: '#aba0b3', border: '#473d52', accent: '#c69be8' }],
+  ['forest', 'Pine Dusk', { label: 'Pine Dusk', mode: 'dark', bg: '#1b211f', panel: '#222926', panel2: '#2a332f', raised: '#323c38', fg: '#dde5dc', muted: '#9db0a3', border: '#414f49', accent: '#83c092' }],
+  ['copper', 'Copper', { label: 'Copper', mode: 'dark', bg: '#1d1714', panel: '#251e1a', panel2: '#2e2621', raised: '#372e28', fg: '#e8dfd8', muted: '#afa299', border: '#4c3f37', accent: '#e0a376' }],
+  ['ocean', 'Ocean', { label: 'Ocean', mode: 'dark', bg: '#121b22', panel: '#18232c', panel2: '#202d38', raised: '#273643', fg: '#dae4ed', muted: '#95a8b8', border: '#364857', accent: '#78bbe8' }],
+  ['rosewood', 'Rosewood', { label: 'Rosewood', mode: 'dark', bg: '#1e161a', panel: '#261d22', panel2: '#30252b', raised: '#382c33', fg: '#e9dfe4', muted: '#b3a1aa', border: '#4d3d45', accent: '#e09ab5' }],
+  ['olive', 'Olive', { label: 'Olive', mode: 'dark', bg: '#191b14', panel: '#21241b', panel2: '#2a2d22', raised: '#32362a', fg: '#e2e5da', muted: '#a5aa98', border: '#444939', accent: '#b9ca7e' }],
+  ['ultraviolet', 'Macchiato Calm', { label: 'Macchiato Calm', mode: 'dark', bg: '#181926', panel: '#1e2030', panel2: '#26293d', raised: '#2e3248', fg: '#d9e0f5', muted: '#9aa3c2', border: '#3d425c', accent: '#8aadf4' }],
+  ['carbon', 'Carbon', { label: 'Carbon', mode: 'dark', bg: '#121213', panel: '#19191b', panel2: '#222225', raised: '#2a2a2e', fg: '#e0e0e3', muted: '#9a9aa2', border: '#3a3a40', accent: '#c4c6cc' }],
+  ['lagoon', 'Lagoon', { label: 'Lagoon', mode: 'dark', bg: '#111d1e', panel: '#172628', panel2: '#1f3033', raised: '#263a3d', fg: '#d8e7e7', muted: '#93abac', border: '#354d4f', accent: '#73c7c2' }],
+  ['parchment', 'Parchment', { label: 'Parchment', mode: 'light', bg: '#fbf8f0', panel: '#f2ede1', panel2: '#e7e0d0', raised: '#fffdf7', fg: '#26221b', muted: '#5c5447', border: '#d4ccb9', accent: '#6e4e1c' }],
+  ['glacier', 'Nordic Mist', { label: 'Nordic Mist', mode: 'light', bg: '#fafbfd', panel: '#f1f4f8', panel2: '#e6ebf2', raised: '#ffffff', fg: '#1c2430', muted: '#525f72', border: '#cfd7e3', accent: '#2155ad' }],
+  ['sakura', 'Blush Paper', { label: 'Blush Paper', mode: 'light', bg: '#fcf9fa', panel: '#f4eef0', panel2: '#ebe2e5', raised: '#fffdfe', fg: '#2a2024', muted: '#605157', border: '#d9ccd1', accent: '#8c3a5a' }],
+  ['mint', 'Sage Paper', { label: 'Sage Paper', mode: 'light', bg: '#fafcf9', panel: '#f0f4ee', panel2: '#e4ebe2', raised: '#ffffff', fg: '#1e2921', muted: '#4d5d51', border: '#ccd6ca', accent: '#21634a' }],
+  ['lavender', 'Latte Soft', { label: 'Latte Soft', mode: 'light', bg: '#fafbfe', panel: '#f1f2f8', panel2: '#e6e8f2', raised: '#ffffff', fg: '#24283b', muted: '#555b73', border: '#d0d4e2', accent: '#2e54bd' }],
+  ['sandstone', 'Sandstone', { label: 'Sandstone', mode: 'light', bg: '#fcf9f6', panel: '#f3ede7', panel2: '#e9e0d8', raised: '#fffdfb', fg: '#29221d', muted: '#5e544c', border: '#d7ccc2', accent: '#7e4726' }],
+  ['porcelain', 'Porcelain', { label: 'Porcelain', mode: 'light', bg: '#fafafa', panel: '#f1f1f1', panel2: '#e7e7e7', raised: '#ffffff', fg: '#1f2023', muted: '#57595e', border: '#d4d4d4', accent: '#3f434c' }],
+  ['seafoam', 'Seafoam Mist', { label: 'Seafoam Mist', mode: 'light', bg: '#f9fcfb', panel: '#eff4f3', panel2: '#e3ecea', raised: '#ffffff', fg: '#1c2928', muted: '#4b5d5b', border: '#c9d7d4', accent: '#1b665f' }],
 ];
 
 export const BUILTIN_THEMES: Theme[] = [
@@ -189,23 +193,39 @@ export interface UiPalette {
   accent: string;
 }
 
+export const FEATURED_LIGHT_PALETTES = ['termora-light', 'glacier', 'one-light', 'lavender', 'mint'] as const;
+export const FEATURED_DARK_PALETTES = ['termora-dark', 'tokyo-night', 'gruvbox-dark', 'ultraviolet', 'forest'] as const;
+
 /** Original surfaces plus the six persisted compatibility IDs. */
 export const UI_PALETTES: Record<string, UiPalette> = {
-  'termora-dark': { label: 'Graphite', mode: 'dark', bg: '#17191c', panel: '#1d2024', panel2: '#272b30', raised: '#2b3036', fg: '#f0f1f3', muted: '#b5bcc6', border: '#49515c', accent: '#a9bdf0' },
-  'tokyo-night': { label: 'Slate', mode: 'dark', bg: '#171c25', panel: '#1d2430', panel2: '#273140', raised: '#2b3545', fg: '#f0f3fa', muted: '#bbc5d6', border: '#4b5c73', accent: '#a5c2ff' },
-  'solarized-dark': { label: 'Deep teal', mode: 'dark', bg: '#142323', panel: '#1b2b2c', panel2: '#253637', raised: '#293c3d', fg: '#edf5f2', muted: '#b7ccc6', border: '#4e6863', accent: '#9acdc5' },
-  'gruvbox-dark': { label: 'Warm graphite', mode: 'dark', bg: '#211e1b', panel: '#292521', panel2: '#35302a', raised: '#3b352e', fg: '#f7f1e8', muted: '#cdc0ae', border: '#6b5e4e', accent: '#e9c28b' },
-  'one-light': { label: 'Warm light', mode: 'light', bg: '#f7f5f1', panel: '#fffefa', panel2: '#ede9e2', raised: '#ffffff', fg: '#282621', muted: '#625d54', border: '#b4ada1', accent: '#735027' },
-  'termora-light': { label: 'Cloud', mode: 'light', bg: '#f4f6f9', panel: '#ffffff', panel2: '#e9edf3', raised: '#ffffff', fg: '#202833', muted: '#536174', border: '#aab5c4', accent: '#315eac' },
+  'termora-dark': { label: 'Carbon Studio', mode: 'dark', bg: '#161618', panel: '#1d1d20', panel2: '#252529', raised: '#2d2d32', fg: '#e2e2e6', muted: '#9c9ca6', border: '#3d3d44', accent: '#7ea8f8' },
+  'tokyo-night': { label: 'Obsidian Slate', mode: 'dark', bg: '#15181e', panel: '#1b1f27', panel2: '#232833', raised: '#292f3c', fg: '#dce1ea', muted: '#96a1b5', border: '#363e4d', accent: '#7ea6f4' },
+  'solarized-dark': { label: 'Deep teal', mode: 'dark', bg: '#131f21', panel: '#192729', panel2: '#213134', raised: '#283b3e', fg: '#d9e6e4', muted: '#99b2af', border: '#384e51', accent: '#6fbdb8' },
+  'gruvbox-dark': { label: 'Ink Espresso', mode: 'dark', bg: '#181715', panel: '#201e1b', panel2: '#282522', raised: '#302d29', fg: '#e5e0d5', muted: '#a69f92', border: '#3f3a34', accent: '#6ab0c7' },
+  'one-light': { label: 'Warm Paper', mode: 'light', bg: '#fcfaf4', panel: '#f3efe6', panel2: '#e9e3d7', raised: '#fffef9', fg: '#24211d', muted: '#5c554b', border: '#d6cfc1', accent: '#1e6278' },
+  'termora-light': { label: 'Alabaster', mode: 'light', bg: '#fbfbfa', panel: '#f2f2ef', panel2: '#e8e8e4', raised: '#ffffff', fg: '#1f2328', muted: '#57606a', border: '#d4d4ce', accent: '#1d56b8' },
 };
 
-for (const [name, label, mode, bg, panel, panel2, accent] of ORIGINAL_UI) {
-  const light = mode === 'light';
-  const palette: UiPalette = { label, mode, bg, panel, panel2, raised: panel2, fg: light ? '#171b21' : '#faf9f6', muted: light ? '#4d5159' : '#c5c9d1', border: light ? '#9299a4' : '#677080', accent };
+for (const [name, label, palette] of ORIGINAL_UI) {
+  const light = palette.mode === 'light';
   UI_PALETTES[name] = palette;
-  BUILTIN_THEMES.push({ name, label, bg, panel, panel2, fg: palette.fg, fgMuted: palette.muted, border: palette.border, borderSoft: panel2, accent, danger: light ? '#ae2940' : '#f697a9', ansi: light
-    ? ['#17202a','#a93046','#27673c','#805900','#285fa0','#7c3e91','#176974','#515961','#78828b','#bd2442','#26733a','#916100','#2869b4','#9148a8','#157c88','#101820']
-    : ['#18212c','#ed8391','#9dcc92','#e5c278','#8db9ef','#c2a1e5','#86d2ce','#d4d7df','#7e8999','#ffa8b4','#b5e8a8','#ffe1a3','#acd4ff','#dfc0ff','#a1f0e8','#faf9f6'] });
+  BUILTIN_THEMES.push({
+    name,
+    label,
+    bg: palette.bg,
+    panel: palette.panel,
+    panel2: palette.panel2,
+    surfaceRaised: palette.raised,
+    fg: palette.fg,
+    fgMuted: palette.muted,
+    border: palette.border,
+    borderSoft: mix(palette.border, palette.panel, light ? 0.48 : 0.50),
+    accent: palette.accent,
+    danger: light ? '#b42a3b' : '#ee95a1',
+    ansi: light
+      ? ['#232428','#b8303e','#226c3d','#8a580c','#1e54b3','#743da8','#156a78','#6a6c72','#6f7177','#c93444','#287b46','#9c630e','#2563c9','#864ac0','#197b8b','#141518']
+      : ['#1d1d20','#ee95a1','#8fd29d','#e4bf7c','#7ea8f8','#c4a6f0','#7acbd5','#d0d0d6','#74747e','#f5aeb8','#a6e0b3','#efd096','#9bc0ff','#d5bef7','#96dde5','#e8e8ec'],
+  });
 }
 
 export function themeMode(theme: Theme): ThemeMode {
@@ -251,19 +271,19 @@ export function themeTokens(theme: Theme, accentOverride?: string | null): Recor
   const accentText = contrastRatio(accent, p.panel2) >= 4.5 ? accent : p.accent;
   return {
     bg: p.bg, panel: p.panel, 'panel-2': p.panel2, 'bg-soft': mix(p.panel, p.bg, 0.5),
-    'surface-raised': p.raised, fg: p.fg, 'fg-muted': p.muted, 'fg-subtle': p.muted,
-    border: p.border, 'border-soft': mix(p.border, p.panel, 0.6),
+    'surface-raised': p.raised, fg: p.fg, 'fg-muted': p.muted, 'fg-subtle': mix(p.muted, p.panel, 0.84),
+    border: p.border, 'border-soft': mix(p.border, p.panel, light ? 0.52 : 0.50),
     accent, 'accent-fg': accentFg, 'accent-text': accentText,
-    'accent-soft': mix(accent, p.panel, light ? 0.10 : 0.16),
-    'surface-hover': mix(p.fg, p.panel, light ? 0.06 : 0.07),
-    'surface-selected': mix(accent, p.panel, light ? 0.14 : 0.20),
+    'accent-soft': mix(accentText, p.panel, light ? 0.10 : 0.16),
+    'surface-hover': mix(p.fg, p.panel, light ? 0.045 : 0.07),
+    'surface-selected': mix(accentText, p.panel, light ? 0.10 : 0.20),
     'focus-ring': accentText,
     'fg-disabled': mix(p.muted, p.panel, 0.68),
     'surface-disabled': p.panel2,
-    success: light ? '#27643d' : '#a4d7ad', warning: light ? '#805612' : '#e9c386',
-    danger: light ? '#b22e3e' : '#f2a3ab', info: light ? '#315eac' : '#a5c2ff',
-    'danger-soft': mix(light ? '#b22e3e' : '#f2a3ab', p.panel, 0.12),
-    'scrollbar-thumb': p.border, 'scrollbar-hover': p.muted, overlay: light ? '#17202a66' : '#00000099',
+    success: light ? '#1f6a3b' : '#8fd29d', warning: light ? '#8a5210' : '#e4bf7c',
+    danger: light ? '#b42a3b' : '#ee95a1', info: light ? '#1e54b3' : '#7ea8f8',
+    'danger-soft': mix(light ? '#b42a3b' : '#ee95a1', p.panel, 0.12),
+    'scrollbar-thumb': p.border, 'scrollbar-hover': p.muted, overlay: light ? '#17202a52' : '#0000008c',
   };
 }
 
@@ -274,9 +294,18 @@ export function applyTheme(theme: Theme, accentOverride?: string | null) {
   for (const [key, value] of Object.entries(themeTokens(theme, accentOverride))) {
     r.style.setProperty(`--color-${key}`, value);
   }
-  r.style.colorScheme = themeMode(theme);
+  const mode = themeMode(theme);
+  r.style.colorScheme = mode;
   r.dataset.theme = theme.name;
-  r.dataset.themeMode = themeMode(theme);
+  r.dataset.themeMode = mode;
+  if (typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    document.dispatchEvent(new CustomEvent('aerotab:appearance-changed', { detail: { theme: theme.name, mode } }));
+  }
+  const win = (globalThis as { window?: { __TAURI__?: { core?: { invoke?: (cmd: string, args: Record<string, unknown>) => unknown }; invoke?: (cmd: string, args: Record<string, unknown>) => unknown }; __TAURI_INTERNALS__?: { invoke?: (cmd: string, args: Record<string, unknown>) => unknown } } }).window;
+  const invoke = win?.__TAURI__?.core?.invoke ?? win?.__TAURI__?.invoke ?? win?.__TAURI_INTERNALS__?.invoke;
+  if (typeof invoke === 'function') {
+    Promise.resolve(invoke('set_window_theme', { mode })).catch(() => {});
+  }
 }
 
 export function xtermPalette(theme: Theme) {

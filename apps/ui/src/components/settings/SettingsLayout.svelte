@@ -110,11 +110,11 @@
   const searchDescriptions: Record<SectionId, string[]> = {
     application: ['application.general', 'application.language'],
     appearance: ['settings.appearance.mode', 'settings.appearance.light', 'settings.appearance.dark', 'settings.appearance.system', 'settings.appearance.font', 'settings.appearance.family', 'settings.appearance.fallback', 'settings.appearance.size', 'settings.appearance.weight', 'settings.appearance.boldWeight', 'settings.appearance.ligatures', 'settings.appearance.cursor', 'settings.appearance.cursorShape', 'settings.appearance.linePadding', 'settings.appearance.contrast', 'settings.appearance.accent', 'settings.appearance.accentHint', 'settings.appearance.customCss', 'settings.appearance.cssHint'],
-    profiles: ['settings.nav.profiles'], terminal: ['settings.terminal.experimentalTransfers'],
+    profiles: ['settings.nav.profiles'], terminal: ['settings.terminal.transparency', 'settings.terminal.opacity', 'settings.terminal.prompt', 'settings.terminal.experimentalTransfers'],
     ai: ['settings.nav.ai'], mcp: ['mcp.tokenHint'], colorscheme: ['settings.nav.colorScheme'],
     configsync: ['settings.nav.configSync'], hotkeys: ['settings.nav.hotkeys'], plugins: ['settings.nav.plugins'],
     shell: ['settings.nav.shell'], ssh: ['settings.nav.ssh'], vault: ['settings.nav.vault'],
-    window: ['window.frameTransparency', 'window.layout', 'window.restartHint'], configfile: ['settings.nav.configFile'],
+    window: ['window.frame', 'window.layout', 'window.restartHint'], configfile: ['settings.nav.configFile'],
   };
   function matches(entry: NavEntry) {
     const needle = query.trim().toLocaleLowerCase();
@@ -197,7 +197,7 @@
   <!-- Full-screen backdrop: grid centering left gaps where wheel reached the terminal. -->
   <button
     type="button"
-    class="settings-overlay-backdrop absolute inset-0 border-0 p-0 bg-black/60 cursor-default"
+    class="settings-overlay-backdrop absolute inset-0 border-0 p-0 bg-[var(--color-overlay)] cursor-default"
     aria-label={i18n.t('common.close')}
     onclick={() => { void requestClose(); }}
     onwheel={(e) => e.stopPropagation()}

@@ -34,6 +34,39 @@ export class Canvas2DRenderer implements GridRenderer {
     dpr: 1,
   };
   private dpr = 1;
+  private lastFont = '';
+  private lastFill = '';
+  private lastStroke = '';
+  private canBatchAscii = false;
+
+  private setFill(color: string) {
+    if (this.lastFill !== color) {
+      this.ctx.fillStyle = color;
+      this.lastFill = color;
+    }
+  }
+
+  private setStroke(color: string) {
+    if (this.lastStroke !== color) {
+      this.ctx.strokeStyle = color;
+      this.lastStroke = color;
+    }
+  }
+
+  private setCanvasFont(bold: boolean, italic: boolean) {
+    const f = fontString(this.spec, bold, italic);
+    if (this.lastFont !== f) {
+      this.ctx.font = f;
+      this.lastFont = f;
+    }
+  }
+
+  private updateAsciiBatching() {
+    this.setCanvasFont(false, false);
+    const measured = this.ctx.measureText('MMMMMMMMMM');
+    const avg = measured && Number.isFinite(measured.width) ? measured.width / 10 : -1;
+    this.canBatchAscii = avg > 0 && Math.abs(avg - this.metrics.width) < 0.05;
+  }
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -55,16 +88,22 @@ export class Canvas2DRenderer implements GridRenderer {
     this.canvas.style.width = `${cols * metrics.width}px`;
     this.canvas.style.height = `${rows * metrics.height}px`;
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.updateAsciiBatching();
   }
 
   setFont(spec: FontSpec, metrics: CellMetrics) {
     this.spec = spec;
     this.metrics = metrics;
+    this.lastFont = '';
+    this.updateAsciiBatching();
   }
 
   render(scene: RenderScene) {
     const { grid, palette, cursor, ligatures } = scene;
     const ctx = this.ctx;
+    this.lastFont = '';
+    this.lastFill = '';
+    this.lastStroke = '';
     const cw = this.metrics.deviceWidth;
     const ch = this.metrics.deviceHeight;
     const cssCw = this.metrics.width;
@@ -76,11 +115,11 @@ export class Canvas2DRenderer implements GridRenderer {
     if (palette.backgroundAlpha < 1) {
       ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
       if (palette.backgroundAlpha > 0) {
-        ctx.fillStyle = `rgba(${(palette.background >> 16) & 0xff},${(palette.background >> 8) & 0xff},${palette.background & 0xff},${palette.backgroundAlpha})`;
+        this.setFill(`rgba(${(palette.background >> 16) & 0xff},${(palette.background >> 8) & 0xff},${palette.background & 0xff},${palette.backgroundAlpha})`);
         ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
       }
     } else {
-      ctx.fillStyle = rgbToCss(palette.background);
+      this.setFill(rgbToCss(palette.background));
       ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     }
 
@@ -110,20 +149,58 @@ export class Canvas2DRenderer implements GridRenderer {
   ) {
     const ctx = this.ctx;
     const base = y * grid.cols;
+    const baselineY = y * cssCh + this.metrics.baseline;
+    const rowY = y * cssCh;
+    let runStart = 0;
+    let runText = '';
+    let runFg = 0;
+    let runBold = false;
+    let runItalic = false;
+
+    const flush = () => {
+      if (!runText) return;
+      this.setFill(rgbToCss(runFg));
+      this.setCanvasFont(runBold, runItalic);
+      ctx.fillText(runText, runStart * cssCw, baselineY);
+      runText = '';
+    };
+
     for (let x = 0; x < grid.cols; x++) {
       const idx = base + x;
       const style = cellStyle(grid, idx, x, y, palette, cursor);
+      const cellW = cssCw * (style.wide ? 2 : 1);
       if (style.paintBg) {
-        ctx.fillStyle = rgbToCss(style.bg);
-        ctx.fillRect(x * cssCw, y * cssCh, cssCw * (style.wide ? 2 : 1), cssCh);
+        flush();
+        this.setFill(rgbToCss(style.bg));
+        ctx.fillRect(x * cssCw, rowY, cellW, cssCh);
       }
-      if (!style.drawGlyph) continue;
+      if (!style.drawGlyph) {
+        flush();
+        continue;
+      }
       const cp = grid.chars[idx] ?? 0x20;
-      ctx.fillStyle = rgbToCss(style.fg);
-      ctx.font = fontString(this.spec, style.bold, style.italic);
-      ctx.fillText(String.fromCodePoint(cp), x * cssCw, y * cssCh + this.metrics.baseline);
-      this.drawDecorations(style, x * cssCw, y * cssCh, cssCw * (style.wide ? 2 : 1), cssCh);
+      const batchable = this.canBatchAscii && !style.wide && !style.spacer && cp >= 0x21 && cp <= 0x7e
+        && !style.underline && !style.doubleUnderline && !style.strike;
+      if (batchable) {
+        if (runText && (style.fg !== runFg || style.bold !== runBold || style.italic !== runItalic)) {
+          flush();
+        }
+        if (!runText) {
+          runStart = x;
+          runFg = style.fg;
+          runBold = style.bold;
+          runItalic = style.italic;
+        }
+        runText += String.fromCharCode(cp);
+      } else {
+        flush();
+        this.setFill(rgbToCss(style.fg));
+        this.setCanvasFont(style.bold, style.italic);
+        ctx.fillText(String.fromCodePoint(cp), x * cssCw, baselineY);
+        this.drawDecorations(style, x * cssCw, rowY, cellW, cssCh);
+      }
     }
+    flush();
   }
 
   private drawLigatureRow(
@@ -144,8 +221,8 @@ export class Canvas2DRenderer implements GridRenderer {
 
     const flush = (end: number) => {
       if (!runText) return;
-      ctx.fillStyle = rgbToCss(runFg);
-      ctx.font = fontString(this.spec, runBold, runItalic);
+      this.setFill(rgbToCss(runFg));
+      this.setCanvasFont(runBold, runItalic);
       // Shaping uses the font's natural advance, but cells are snapped to
       // device pixels. Keep each run within its occupied cells; otherwise
       // fractional advances accumulate over long prompts and overlap the
@@ -166,7 +243,7 @@ export class Canvas2DRenderer implements GridRenderer {
       const style = cellStyle(grid, idx, x, y, palette, cursor);
       if (style.paintBg) {
         flush(x);
-        ctx.fillStyle = rgbToCss(style.bg);
+        this.setFill(rgbToCss(style.bg));
         ctx.fillRect(x * cssCw, y * cssCh, cssCw * (style.wide ? 2 : 1), cssCh);
       }
       if (style.spacer) continue;
@@ -204,7 +281,7 @@ export class Canvas2DRenderer implements GridRenderer {
     h: number,
   ) {
     const ctx = this.ctx;
-    ctx.strokeStyle = rgbToCss(style.fg);
+    this.setStroke(rgbToCss(style.fg));
     ctx.lineWidth = 1;
     if (style.underline || style.doubleUnderline) {
       const uy = y + h - 1.5;
@@ -239,8 +316,8 @@ export class Canvas2DRenderer implements GridRenderer {
     const ctx = this.ctx;
     const x = cursor.col * cssCw;
     const y = cursor.line * cssCh;
-    ctx.fillStyle = rgbToCss(palette.cursor);
-    ctx.strokeStyle = rgbToCss(palette.cursor);
+    this.setFill(rgbToCss(palette.cursor));
+    this.setStroke(rgbToCss(palette.cursor));
     switch (cursor.shape) {
       case CURSOR_UNDERLINE:
         ctx.fillRect(x, y + cssCh - 2, cssCw, 2);

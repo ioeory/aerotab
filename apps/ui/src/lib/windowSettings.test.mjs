@@ -59,3 +59,22 @@ test('app.css keeps 100dvh on unzoomed html and percentage height on zoomed #roo
   assert.match(rootBlocks, /overflow:\s*hidden;/);
   assert.doesNotMatch(rootBlocks, /100d?vh/);
 });
+
+test('translucent mode clears pane wrapper and #root without overriding .terminal-host background', async () => {
+  const css = (await readFile(new URL('../app.css', import.meta.url), 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /body\[data-translucent="true"\]\s+#root\s*\{[^}]*background:\s*transparent;/);
+  const clearRule = css.match(/body\[data-translucent="true"\]\s+\.session-workspace[\s\S]*?\{[^}]*\}/)?.[0] ?? '';
+  assert.match(clearRule, /\[data-pane-drop-pane\]/);
+  assert.match(clearRule, /background-color:\s*transparent\s*!important;/);
+  assert.doesNotMatch(clearRule, /\.terminal-host\b/);
+  assert.doesNotMatch(clearRule, /\.terminal-surface\s*,/);
+});
+
+test('transparent native panes paint single edge-to-edge host background and snap splitter coordinates', async () => {
+  const termPane = await readFile(new URL('../components/TerminalPane.svelte', import.meta.url), 'utf8');
+  assert.match(termPane, /nativeTheme:\s*\{\s*\.\.\.theme,\s*background:\s*transparentOf\(baseBg\)\s*\}/);
+  assert.match(termPane, /class="terminal-surface terminal-host[^"]*"\s*style:background=\{terminalSurfaceBg\}/);
+  const paneGrid = await readFile(new URL('../components/PaneGrid.svelte', import.meta.url), 'utf8');
+  assert.match(paneGrid, /const left = Math\.round\(/);
+  assert.match(paneGrid, /const right = Math\.round\(/);
+});
